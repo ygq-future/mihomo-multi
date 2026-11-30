@@ -534,26 +534,52 @@ export const createPortSlice: StateCreator<
       portError: null,
     }))
 
+    const updateFallbackLatencies = (
+      state: PortSlice,
+      latency: number | null,
+    ) => {
+      const storeState = state as unknown as {
+        profiles?: Array<{ id: string; name: string }>
+        latencies?: Record<string, number | null>
+      }
+      if (!storeState.latencies) return {}
+      const mapping = state.portMappings.find((m) => m.id === id)
+      const fbName = mapping?.fallbackNodeName
+      if (!mapping || !fbName) return {}
+      const fbProfileId = mapping.fallbackProfileId || mapping.profileId
+      const fbProfile = storeState.profiles?.find((p) => p.id === fbProfileId)
+      const fbKey = fbProfile ? `[${fbProfile.name}] ${fbName}` : fbName
+      if (
+        storeState.latencies[fbKey] === latency &&
+        storeState.latencies[fbName] === latency
+      ) {
+        return {}
+      }
+      return {
+        latencies: {
+          ...storeState.latencies,
+          [fbName]: latency,
+          [fbKey]: latency,
+        },
+      }
+    }
+
     try {
       const latency = await api.testPortFallbackDelay(id, testUrl, timeoutMs)
       set((state) => ({
+        ...updateFallbackLatencies(state, latency),
         testingFbPortIds: { ...state.testingFbPortIds, [id]: false },
       }))
-
-      get()
-        .fetchFallbackStatuses()
-        .catch(() => {})
 
       return latency
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err)
+      const isCoreNotRunning = api.isCoreNotRunningError(err)
       set((state) => ({
+        ...(isCoreNotRunning ? {} : updateFallbackLatencies(state, null)),
         testingFbPortIds: { ...state.testingFbPortIds, [id]: false },
-        portError: api.isCoreNotRunningError(err) ? errMsg : state.portError,
+        portError: isCoreNotRunning ? errMsg : state.portError,
       }))
-      get()
-        .fetchFallbackStatuses()
-        .catch(() => {})
       return null
     }
   },

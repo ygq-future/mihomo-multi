@@ -730,13 +730,6 @@ pub async fn test_port_fallback_delay(
             None,
         )
         .await;
-    if mapping.enabled && !mapping.manual_fallback {
-        let group_name = format!("fb-{}", mapping.port);
-        let _ = state
-            .engine
-            .test_group_delay(&group_name, Some(actual_url), Some(actual_timeout))
-            .await;
-    }
 
     crate::tray::update_tray_menu(&app);
 

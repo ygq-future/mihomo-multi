@@ -981,13 +981,6 @@ async fn handle_test_port(req: &HttpRequest, state: &AppState) -> HttpResponse {
                 None,
             )
             .await;
-        if mapping.enabled && !mapping.manual_fallback {
-            let group_name = format!("fb-{}", mapping.port);
-            let _ = state
-                .engine
-                .test_group_delay(&group_name, Some(actual_url), Some(actual_timeout))
-                .await;
-        }
         Some((fb_name.to_string(), res))
     } else {
         None

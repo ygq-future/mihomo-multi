@@ -274,6 +274,46 @@ test('testPortDelay does not refresh fallback statuses or touch testingFbPortIds
   assert.equal(store.get().portMappings[0].latency, null)
 })
 
+test('testPortFallbackDelay does not refresh fallback statuses or touch primary latency/testingPortIds', async () => {
+  let fallbackRequests = 0
+  let failNext = false
+  const store = createStore({
+    testPortFallbackDelay: async () => {
+      assert.equal(store.get().testingPortIds['port-1'], undefined)
+      assert.equal(store.get().testingFbPortIds['port-1'], true)
+      if (failNext) {
+        throw new Error('Latency test timed out after 3000ms')
+      }
+      return 88
+    },
+    getPortFallbackStatuses: async () => {
+      fallbackRequests++
+      return [status]
+    },
+  })
+
+  const okLatency = await store.get().testPortFallbackDelay('port-1')
+  await new Promise(setImmediate)
+  assert.equal(okLatency, 88)
+  assert.equal(fallbackRequests, 0)
+  assert.equal(store.get().testingPortIds['port-1'], undefined)
+  assert.equal(store.get().testingFbPortIds['port-1'], false)
+  assert.equal(store.get().portMappings[0].latency, 42)
+  assert.equal(store.get().latencies['[profile] primary'], 42)
+  assert.equal(store.get().latencies['[profile] backup'], 88)
+
+  failNext = true
+  const timeoutLatency = await store.get().testPortFallbackDelay('port-1')
+  await new Promise(setImmediate)
+  assert.equal(timeoutLatency, null)
+  assert.equal(fallbackRequests, 0)
+  assert.equal(store.get().testingPortIds['port-1'], undefined)
+  assert.equal(store.get().testingFbPortIds['port-1'], false)
+  assert.equal(store.get().portMappings[0].latency, 42)
+  assert.equal(store.get().latencies['[profile] primary'], 42)
+  assert.equal(store.get().latencies['[profile] backup'], null)
+})
+
 test('swapPortFallback optimistically swaps primary/backup nodes and resets manualFallback', async () => {
   let finishSwap
   const store = createStore({
