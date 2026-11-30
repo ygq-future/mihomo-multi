@@ -151,10 +151,23 @@ export const createProfileSlice: StateCreator<
     set({ profileLoading: true })
     try {
       const updated = await api.editProfile(id, name, url, intervalMins)
-      set((state) => ({
-        profiles: state.profiles.map((p) => (p.id === id ? updated : p)),
-        profileLoading: false,
-      }))
+      set((state) => {
+        const cachedNodes = state.profileNodes[id]
+        return {
+          profiles: state.profiles.map((p) => (p.id === id ? updated : p)),
+          profileNodes: cachedNodes
+            ? {
+                ...state.profileNodes,
+                [id]: cachedNodes.map((node) => ({
+                  ...node,
+                  profileName: updated.name,
+                  runtimeName: `[${updated.name}] ${node.name}`,
+                })),
+              }
+            : state.profileNodes,
+          profileLoading: false,
+        }
+      })
       return updated
     } catch (err) {
       set({ profileLoading: false })

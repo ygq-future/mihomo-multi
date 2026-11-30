@@ -608,9 +608,19 @@ export const PortTableView: React.FC = () => {
 
   // Load nodes for all profiles involved in port mappings
   useEffect(() => {
+    const neededProfileIds = new Set<string>()
     for (const mapping of portMappings) {
-      if (mapping.profileId && !profileNodes[mapping.profileId]) {
-        fetchProfileNodes(mapping.profileId).catch(() => {})
+      if (mapping.profileId) neededProfileIds.add(mapping.profileId)
+      if (mapping.fallbackProfileId) {
+        neededProfileIds.add(mapping.fallbackProfileId)
+      }
+      if (mapping.chainExitProfileId) {
+        neededProfileIds.add(mapping.chainExitProfileId)
+      }
+    }
+    for (const profileId of neededProfileIds) {
+      if (!profileNodes[profileId]) {
+        fetchProfileNodes(profileId).catch(() => {})
       }
     }
   }, [portMappings, profileNodes, fetchProfileNodes])

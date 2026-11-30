@@ -952,6 +952,11 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
     renderResidentialTestState,
   ])
 
+  const configuredFallbackKey =
+    fallbackNodeName && fallbackProfileId
+      ? `${fallbackProfileId}:::${fallbackNodeName}`
+      : ''
+
   const fallbackNodeOptions = useMemo(() => {
     if (!selectedNodeRegion || !selectedNode) return []
 
@@ -976,7 +981,7 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
       },
     ]
 
-    for (const n of sameRegionNodes) {
+    const pushFallbackNodeOption = (n: (typeof allAvailableNodes)[number]) => {
       const latency = nodeKeyHasLatency(n.displayName, n.name, latencies)
       const latencyProps = getLatencyBadgeProps(latency, false)
       const region = extractRegion(n.name)
@@ -1003,11 +1008,57 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
       })
     }
 
+    for (const n of sameRegionNodes) {
+      pushFallbackNodeOption(n)
+    }
+
+    if (
+      configuredFallbackKey &&
+      !options.some((opt) => opt.value === configuredFallbackKey)
+    ) {
+      if (selectedFallbackNode) {
+        pushFallbackNodeOption(selectedFallbackNode)
+      } else {
+        const fbProfile = profiles.find((p) => p.id === fallbackProfileId)
+        const fbDisplayName = fbProfile
+          ? `[${fbProfile.name}] ${fallbackNodeName}`
+          : fallbackNodeName
+        const region = extractRegion(fallbackNodeName)
+        const latency = nodeKeyHasLatency(
+          fbDisplayName,
+          fallbackNodeName,
+          latencies,
+        )
+        const latencyProps = getLatencyBadgeProps(latency, false)
+        options.push({
+          value: configuredFallbackKey,
+          label: fbDisplayName,
+          group: fbProfile?.name,
+          searchTarget: fallbackNodeName,
+          searchKeywords: getRegionSearchKeywords(region),
+          description: formatRegionName(region.code, region.name),
+          icon: <RegionFlag code={region.code} size="sm" />,
+          rightNode: (
+            <span
+              className={`font-mono text-[11px] font-medium ${getLatencyColor(latency)}`}
+            >
+              {latencyProps.label}
+            </span>
+          ),
+        })
+      }
+    }
+
     return options
   }, [
     selectedNodeRegion,
     selectedNode,
     allAvailableNodes,
+    configuredFallbackKey,
+    selectedFallbackNode,
+    profiles,
+    fallbackProfileId,
+    fallbackNodeName,
     latencies,
     t,
     formatRegionName,
@@ -1657,7 +1708,9 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
                 <SpeedSelect
                   id="fallback-select"
                   value={
-                    selectedFallbackNode ? selectedFallbackNode.uniqueKey : ''
+                    selectedFallbackNode
+                      ? selectedFallbackNode.uniqueKey
+                      : configuredFallbackKey
                   }
                   onChange={(val) => {
                     const key = String(val)
@@ -1712,7 +1765,9 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
             {/* Main Node */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                {(selectedFallbackNode || isChainMode) && (
+                {(selectedFallbackNode ||
+                  Boolean(configuredFallbackKey) ||
+                  isChainMode) && (
                   <span className="text-[10px] font-mono px-1 py-0.2 rounded bg-primary/10 text-primary font-medium shrink-0">
                     {isChainMode
                       ? t('ports.upstreamLabel')
@@ -1782,38 +1837,44 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
             </div>
 
             {/* Fallback Node */}
-            {selectedFallbackNode && fbProtocolProps && fbLatencyProps && (
+            {(selectedFallbackNode || Boolean(configuredFallbackKey)) && (
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
                   <span className="text-[10px] font-mono px-1 py-0.2 rounded bg-emerald-500/10 text-emerald-500 font-medium shrink-0">
                     {t('addPort.fallbackShort')}
                   </span>
                   <RegionFlag
-                    code={extractRegion(selectedFallbackNode.name).code}
+                    code={
+                      extractRegion(
+                        selectedFallbackNode?.name ?? fallbackNodeName,
+                      ).code
+                    }
                     size="sm"
                   />
                   <span
                     className="font-medium text-foreground truncate"
-                    title={selectedFallbackNode.name}
+                    title={selectedFallbackNode?.name ?? fallbackNodeName}
                   >
-                    {selectedFallbackNode.name}
+                    {selectedFallbackNode?.name ?? fallbackNodeName}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-medium border ${fbProtocolProps.className}`}
-                  >
-                    {fbProtocolProps.label}
-                  </span>
-                  <Badge
-                    variant={fbLatencyProps.variant}
-                    size="sm"
-                    dot={fbLatencyProps.dot}
-                    className="!text-[10px] !py-0.5 !px-1.5 font-mono"
-                  >
-                    {fbLatencyProps.label}
-                  </Badge>
-                </div>
+                {fbProtocolProps && fbLatencyProps && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium border ${fbProtocolProps.className}`}
+                    >
+                      {fbProtocolProps.label}
+                    </span>
+                    <Badge
+                      variant={fbLatencyProps.variant}
+                      size="sm"
+                      dot={fbLatencyProps.dot}
+                      className="!text-[10px] !py-0.5 !px-1.5 font-mono"
+                    >
+                      {fbLatencyProps.label}
+                    </Badge>
+                  </div>
+                )}
               </div>
             )}
           </div>
