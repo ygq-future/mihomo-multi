@@ -127,7 +127,11 @@ const ProxyNodeCard = React.memo<ProxyNodeCardProps>(
           </div>
           <span
             className="shrink-0 max-w-[85px] truncate text-right text-[10px] text-muted-foreground/80"
-            title={node.profileName}
+            title={
+              node.profileName
+                ? `[${node.profileName}] ${node.name}`
+                : node.name
+            }
           >
             {node.profileName}
           </span>
