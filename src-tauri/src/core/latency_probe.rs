@@ -847,16 +847,81 @@ mod tests {
 
     #[tokio::test]
     async fn test_batch_nodes_cancellation() {
+        struct DelayedControllerAdapter {
+            inner: FakeControllerAdapter,
+            per_probe_delay: Duration,
+        }
+
+        impl crate::core::kernel_engine::KernelControllerAdapter for DelayedControllerAdapter {
+            fn reload_config<'a>(
+                &'a self,
+                config_path: &'a str,
+            ) -> crate::core::kernel_engine::BoxFuture<'a, AppResult<()>> {
+                self.inner.reload_config(config_path)
+            }
+
+            fn test_delay<'a>(
+                &'a self,
+                node_name: &'a str,
+                test_url: Option<&'a str>,
+                timeout_ms: Option<u32>,
+            ) -> crate::core::kernel_engine::BoxFuture<'a, AppResult<u32>> {
+                let delay = self.per_probe_delay;
+                let inner_fut = self.inner.test_delay(node_name, test_url, timeout_ms);
+                Box::pin(async move {
+                    tokio::time::sleep(delay).await;
+                    inner_fut.await
+                })
+            }
+
+            fn test_nodes_delay_batch<'a>(
+                &'a self,
+                node_names: &'a [String],
+                test_url: Option<&'a str>,
+                timeout_ms: Option<u32>,
+                concurrency: Option<usize>,
+            ) -> crate::core::kernel_engine::BoxFuture<'a, Vec<NodeLatencyResult>> {
+                self.inner
+                    .test_nodes_delay_batch(node_names, test_url, timeout_ms, concurrency)
+            }
+
+            fn get_proxy_detail<'a>(
+                &'a self,
+                name: &'a str,
+            ) -> crate::core::kernel_engine::BoxFuture<'a, AppResult<crate::core::clash_client::ProxyDetail>>
+            {
+                self.inner.get_proxy_detail(name)
+            }
+
+            fn get_connections(
+                &self,
+            ) -> crate::core::kernel_engine::BoxFuture<'_, AppResult<crate::models::ConnectionSnapshot>> {
+                self.inner.get_connections()
+            }
+
+            fn close_connection<'a>(&'a self, id: &'a str) -> crate::core::kernel_engine::BoxFuture<'a, AppResult<()>> {
+                self.inner.close_connection(id)
+            }
+
+            fn close_all_connections(&self) -> crate::core::kernel_engine::BoxFuture<'_, AppResult<()>> {
+                self.inner.close_all_connections()
+            }
+        }
+
         let temp_dir = std::env::temp_dir().join(format!("test_cancel_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&temp_dir).unwrap();
 
-        let fake_adapter = Arc::new(FakeControllerAdapter::new());
+        let inner = FakeControllerAdapter::new();
         for i in 1..=20 {
-            fake_adapter.set_node_delay(&format!("Node-{}", i), 50);
+            inner.set_node_delay(&format!("Node-{}", i), 50);
         }
+        let delayed_adapter = Arc::new(DelayedControllerAdapter {
+            inner,
+            per_probe_delay: Duration::from_millis(25),
+        });
 
         let emitter = Arc::new(MockLatencyEventEmitter::new());
-        let probe = Arc::new(LatencyProbe::new(fake_adapter, &temp_dir, emitter.clone()));
+        let probe = Arc::new(LatencyProbe::new(delayed_adapter, &temp_dir, emitter.clone()));
 
         let targets: Vec<BatchProbeTarget> = (1..=20).map(|i| BatchProbeTarget::new(format!("Node-{}", i))).collect();
 

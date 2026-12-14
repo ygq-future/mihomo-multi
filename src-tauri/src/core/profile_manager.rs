@@ -697,6 +697,13 @@ impl ProfileManager {
         self.profiles.read().clone()
     }
 
+    /// Returns `(total_profiles, total_nodes)` without cloning profile metadata.
+    pub fn get_summary_counts(&self) -> (usize, usize) {
+        let guard = self.profiles.read();
+        let total_nodes = guard.iter().map(|p| p.node_count).sum();
+        (guard.len(), total_nodes)
+    }
+
     pub fn get_profile_by_id(&self, id: &str) -> Option<ProfileItem> {
         self.profiles.read().iter().find(|p| p.id == id).cloned()
     }
@@ -1133,24 +1140,27 @@ impl ProfileManager {
 
     /// Instant in-memory retrieval of raw proxies from enabled profiles for runtime config generation
     pub fn get_raw_proxies_for_all_profiles(&self) -> Vec<serde_yaml_ng::Value> {
-        let profiles = self.get_profiles();
+        let enabled_ids: Vec<(String, usize)> = {
+            let profiles = self.profiles.read();
+            profiles
+                .iter()
+                .filter(|p| p.enabled)
+                .map(|p| (p.id.clone(), p.node_count))
+                .collect()
+        };
+        let estimated_capacity: usize = enabled_ids.iter().map(|(_, count)| *count).sum();
         let guard = self.node_index.read();
-        let mut all_proxies = Vec::new();
-        let mut seen_runtime_names = HashSet::new();
+        let mut all_proxies = Vec::with_capacity(estimated_capacity);
+        let mut seen_runtime_names = HashSet::with_capacity(estimated_capacity);
+        let name_key = serde_yaml_ng::Value::String("name".to_string());
 
-        for profile in profiles {
-            if !profile.enabled {
-                continue;
-            }
-            if let Some(entry) = guard.get(&profile.id) {
+        for (profile_id, _) in &enabled_ids {
+            if let Some(entry) = guard.get(profile_id) {
                 for proxy in &entry.raw_proxies {
                     if let Some(map) = proxy.as_mapping() {
-                        let runtime_name = map
-                            .get(serde_yaml_ng::Value::String("name".to_string()))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
+                        let runtime_name = map.get(&name_key).and_then(|v| v.as_str()).unwrap_or("");
 
-                        if !runtime_name.is_empty() && seen_runtime_names.insert(runtime_name.to_string()) {
+                        if !runtime_name.is_empty() && seen_runtime_names.insert(runtime_name) {
                             all_proxies.push(proxy.clone());
                         }
                     }

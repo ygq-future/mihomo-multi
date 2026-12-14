@@ -1,5 +1,7 @@
 use crate::models::{InboundProtocol, PortMapping};
 use socket2::{Domain, Protocol, Socket, Type};
+#[cfg(windows)]
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6, TcpStream};
 use std::time::Duration;
 #[cfg(windows)]
@@ -43,21 +45,126 @@ pub fn transport_for(protocol: InboundProtocol) -> PortTransport {
     }
 }
 
+/// Point-in-time snapshot of local listening ports and their owning PIDs.
+///
+/// Capturing once before checking a batch of mappings avoids re-reading kernel
+/// socket tables on every port during config reloads and watchdog scans.
+#[derive(Debug, Default)]
+pub struct PortTableSnapshot {
+    #[cfg(windows)]
+    tcp_listeners: HashMap<u16, Vec<u32>>,
+    #[cfg(windows)]
+    udp_owners: HashMap<u16, Vec<u32>>,
+}
+
+impl PortTableSnapshot {
+    /// Captures all TCP listener and UDP endpoint owners in a single pass.
+    pub fn capture() -> Self {
+        Self::capture_for(true)
+    }
+
+    fn capture_for(include_udp: bool) -> Self {
+        #[cfg(windows)]
+        {
+            let mut tcp_listeners: HashMap<u16, Vec<u32>> = HashMap::new();
+            collect_tcp_v4_listeners(&mut tcp_listeners);
+            collect_tcp_v6_listeners(&mut tcp_listeners);
+
+            let mut udp_owners: HashMap<u16, Vec<u32>> = HashMap::new();
+            if include_udp {
+                collect_udp_v4_owners(&mut udp_owners);
+                collect_udp_v6_owners(&mut udp_owners);
+            }
+
+            Self {
+                tcp_listeners,
+                udp_owners,
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = include_udp;
+            Self {}
+        }
+    }
+
+    /// Resolves which third-party process blocks `port`, if any, using this snapshot.
+    pub fn find_conflict(&self, port: u16, transport: PortTransport, exclude_pid: Option<u32>) -> Option<PortConflict> {
+        #[cfg(windows)]
+        {
+            if let Some(owner_pid) = self
+                .tcp_listeners
+                .get(&port)
+                .and_then(|pids| pids.iter().copied().find(|&pid| is_third_party_owner(pid, exclude_pid)))
+            {
+                return Some(PortConflict {
+                    transport: ConflictTransport::Tcp,
+                    owner_pid,
+                });
+            }
+
+            if transport == PortTransport::TcpAndUdp
+                && let Some(owner_pid) = self
+                    .udp_owners
+                    .get(&port)
+                    .and_then(|pids| pids.iter().copied().find(|&pid| is_third_party_owner(pid, exclude_pid)))
+            {
+                return Some(PortConflict {
+                    transport: ConflictTransport::Udp,
+                    owner_pid,
+                });
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = (port, transport, exclude_pid);
+        }
+
+        None
+    }
+
+    /// Probes whether `port` can be bound for `transport` using this snapshot.
+    pub fn is_port_available(
+        &self,
+        port: u16,
+        transport: PortTransport,
+        allow_lan: bool,
+        exclude_pid: Option<u32>,
+    ) -> bool {
+        // Without a PID to exclude (cold start, user-facing checks) an accepted handshake is the
+        // cheapest signal that something is already serving the port.
+        if exclude_pid.is_none() && tcp_accepts_connection(port) {
+            return false;
+        }
+
+        if self.find_conflict(port, transport, exclude_pid).is_some() {
+            return false;
+        }
+
+        // Our own listening sockets would fail the bind probe below, so the kernel tables decide.
+        if exclude_pid.is_some() {
+            return true;
+        }
+
+        bind_probe_succeeds(port, transport, allow_lan)
+    }
+}
+
 /// Probes whether `port` can be bound for `transport`.
 ///
 /// `exclude_pid` is our own sidecar process: sockets it already owns are not conflicts.
 pub fn is_port_available(port: u16, transport: PortTransport, allow_lan: bool, exclude_pid: Option<u32>) -> bool {
-    // Without a PID to exclude (cold start, user-facing checks) an accepted handshake is the
-    // cheapest signal that something is already serving the port.
     if exclude_pid.is_none() && tcp_accepts_connection(port) {
         return false;
     }
 
-    if find_port_conflict(port, transport, exclude_pid).is_some() {
+    let snapshot = PortTableSnapshot::capture_for(transport == PortTransport::TcpAndUdp);
+    if snapshot.find_conflict(port, transport, exclude_pid).is_some() {
         return false;
     }
 
-    // Our own listening sockets would fail the bind probe below, so the kernel tables decide.
     if exclude_pid.is_some() {
         return true;
     }
@@ -67,38 +174,7 @@ pub fn is_port_available(port: u16, transport: PortTransport, allow_lan: bool, e
 
 /// Resolves which third-party process blocks `port`, if any.
 pub fn find_port_conflict(port: u16, transport: PortTransport, exclude_pid: Option<u32>) -> Option<PortConflict> {
-    #[cfg(windows)]
-    {
-        for owner_pid in [tcp_v4_listener_owner(port), tcp_v6_listener_owner(port)]
-            .into_iter()
-            .flatten()
-        {
-            if is_third_party_owner(owner_pid, exclude_pid) {
-                return Some(PortConflict {
-                    transport: ConflictTransport::Tcp,
-                    owner_pid,
-                });
-            }
-        }
-
-        if transport == PortTransport::TcpAndUdp {
-            for owner_pid in [udp_v4_owner(port), udp_v6_owner(port)].into_iter().flatten() {
-                if is_third_party_owner(owner_pid, exclude_pid) {
-                    return Some(PortConflict {
-                        transport: ConflictTransport::Udp,
-                        owner_pid,
-                    });
-                }
-            }
-        }
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = (port, transport, exclude_pid);
-    }
-
-    None
+    PortTableSnapshot::capture_for(transport == PortTransport::TcpAndUdp).find_conflict(port, transport, exclude_pid)
 }
 
 /// Windows reports `dwOwningPid == 0` for endpoints it cannot attribute (kernel-owned sockets and
@@ -119,11 +195,14 @@ pub fn first_recoverable_port(
     allow_lan: bool,
     own_core_pid: u32,
 ) -> Option<u16> {
+    if skipped_ports.is_empty() {
+        return None;
+    }
+    let snapshot = PortTableSnapshot::capture();
     skipped_ports.iter().copied().find(|port| {
-        mappings
-            .iter()
-            .find(|m| m.port == *port && m.enabled)
-            .is_some_and(|m| is_port_available(*port, transport_for(m.protocol), allow_lan, Some(own_core_pid)))
+        mappings.iter().find(|m| m.port == *port && m.enabled).is_some_and(|m| {
+            snapshot.is_port_available(*port, transport_for(m.protocol), allow_lan, Some(own_core_pid))
+        })
     })
 }
 
@@ -240,51 +319,71 @@ unsafe fn table_rows<R>(buffer: &[u64]) -> &[R] {
 }
 
 #[cfg(windows)]
-fn tcp_v4_listener_owner(port: u16) -> Option<u32> {
-    let buffer = query_ip_helper_table(|table, size| unsafe {
-        GetExtendedTcpTable(table, size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_ALL, 0)
-    })?;
+fn record_port_owner(map: &mut HashMap<u16, Vec<u32>>, port: u16, owner_pid: u32) {
+    let entry = map.entry(port).or_default();
+    if !entry.contains(&owner_pid) {
+        entry.push(owner_pid);
+    }
+}
+
+#[cfg(windows)]
+fn collect_tcp_v4_listeners(out: &mut HashMap<u16, Vec<u32>>) {
+    let Some(buffer) = query_ip_helper_table(|table, size| unsafe {
+        GetExtendedTcpTable(table, size, 0, u32::from(AF_INET), TCP_TABLE_OWNER_PID_ALL, 0)
+    }) else {
+        return;
+    };
     let rows = unsafe { table_rows::<MIB_TCPROW_OWNER_PID>(&buffer) };
 
-    rows.iter()
-        .find(|row| tcp_v4_row_is_listener(row) && decode_table_port(row.dwLocalPort) == port)
-        .map(|row| row.dwOwningPid)
+    for row in rows {
+        if tcp_v4_row_is_listener(row) {
+            record_port_owner(out, decode_table_port(row.dwLocalPort), row.dwOwningPid);
+        }
+    }
 }
 
 #[cfg(windows)]
-fn tcp_v6_listener_owner(port: u16) -> Option<u32> {
-    let buffer = query_ip_helper_table(|table, size| unsafe {
-        GetExtendedTcpTable(table, size, 0, AF_INET6 as u32, TCP_TABLE_OWNER_PID_ALL, 0)
-    })?;
+fn collect_tcp_v6_listeners(out: &mut HashMap<u16, Vec<u32>>) {
+    let Some(buffer) = query_ip_helper_table(|table, size| unsafe {
+        GetExtendedTcpTable(table, size, 0, u32::from(AF_INET6), TCP_TABLE_OWNER_PID_ALL, 0)
+    }) else {
+        return;
+    };
     let rows = unsafe { table_rows::<MIB_TCP6ROW_OWNER_PID>(&buffer) };
 
-    rows.iter()
-        .find(|row| tcp_v6_row_is_listener(row) && decode_table_port(row.dwLocalPort) == port)
-        .map(|row| row.dwOwningPid)
+    for row in rows {
+        if tcp_v6_row_is_listener(row) {
+            record_port_owner(out, decode_table_port(row.dwLocalPort), row.dwOwningPid);
+        }
+    }
 }
 
 #[cfg(windows)]
-fn udp_v4_owner(port: u16) -> Option<u32> {
-    let buffer = query_ip_helper_table(|table, size| unsafe {
-        GetExtendedUdpTable(table, size, 0, AF_INET as u32, UDP_TABLE_OWNER_PID, 0)
-    })?;
+fn collect_udp_v4_owners(out: &mut HashMap<u16, Vec<u32>>) {
+    let Some(buffer) = query_ip_helper_table(|table, size| unsafe {
+        GetExtendedUdpTable(table, size, 0, u32::from(AF_INET), UDP_TABLE_OWNER_PID, 0)
+    }) else {
+        return;
+    };
     let rows = unsafe { table_rows::<MIB_UDPROW_OWNER_PID>(&buffer) };
 
-    rows.iter()
-        .find(|row| decode_table_port(row.dwLocalPort) == port)
-        .map(|row| row.dwOwningPid)
+    for row in rows {
+        record_port_owner(out, decode_table_port(row.dwLocalPort), row.dwOwningPid);
+    }
 }
 
 #[cfg(windows)]
-fn udp_v6_owner(port: u16) -> Option<u32> {
-    let buffer = query_ip_helper_table(|table, size| unsafe {
-        GetExtendedUdpTable(table, size, 0, AF_INET6 as u32, UDP_TABLE_OWNER_PID, 0)
-    })?;
+fn collect_udp_v6_owners(out: &mut HashMap<u16, Vec<u32>>) {
+    let Some(buffer) = query_ip_helper_table(|table, size| unsafe {
+        GetExtendedUdpTable(table, size, 0, u32::from(AF_INET6), UDP_TABLE_OWNER_PID, 0)
+    }) else {
+        return;
+    };
     let rows = unsafe { table_rows::<MIB_UDP6ROW_OWNER_PID>(&buffer) };
 
-    rows.iter()
-        .find(|row| decode_table_port(row.dwLocalPort) == port)
-        .map(|row| row.dwOwningPid)
+    for row in rows {
+        record_port_owner(out, decode_table_port(row.dwLocalPort), row.dwOwningPid);
+    }
 }
 
 #[cfg(test)]
@@ -406,5 +505,46 @@ mod tests {
             first_recoverable_port(&[occupied_port], &mappings, false, 0),
             Some(occupied_port)
         );
+    }
+
+    #[test]
+    fn test_port_table_snapshot_detects_tcp_and_udp_conflicts_in_single_capture() {
+        let (_tcp_listener, tcp_port) = ephemeral_tcp_listener();
+        let udp_socket = UdpSocket::bind("127.0.0.1:0").expect("Failed to bind ephemeral UDP port");
+        let udp_port = udp_socket.local_addr().expect("Failed to get local addr").port();
+
+        let snapshot = PortTableSnapshot::capture();
+        assert!(!snapshot.is_port_available(tcp_port, PortTransport::Tcp, false, None));
+        assert!(snapshot.is_port_available(udp_port, PortTransport::Tcp, false, None));
+        assert!(!snapshot.is_port_available(udp_port, PortTransport::TcpAndUdp, false, None));
+
+        #[cfg(windows)]
+        {
+            let own_pid = std::process::id();
+            assert!(
+                snapshot
+                    .find_conflict(tcp_port, PortTransport::Tcp, Some(own_pid))
+                    .is_none()
+            );
+            assert!(
+                snapshot
+                    .find_conflict(udp_port, PortTransport::TcpAndUdp, Some(own_pid))
+                    .is_none()
+            );
+            assert_eq!(
+                snapshot.find_conflict(tcp_port, PortTransport::Tcp, None),
+                Some(PortConflict {
+                    transport: ConflictTransport::Tcp,
+                    owner_pid: own_pid,
+                })
+            );
+            assert_eq!(
+                snapshot.find_conflict(udp_port, PortTransport::TcpAndUdp, None),
+                Some(PortConflict {
+                    transport: ConflictTransport::Udp,
+                    owner_pid: own_pid,
+                })
+            );
+        }
     }
 }

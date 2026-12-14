@@ -16,7 +16,7 @@ export function useTraffic(
   running: boolean,
   port?: number,
   secret?: string,
-  enabled: boolean = true,
+  enabled = true,
 ): TrafficData {
   const [traffic, setTraffic] = useState<TrafficData>({ up: 0, down: 0 })
   const wsRef = useRef<WebSocket | null>(null)
@@ -40,6 +40,15 @@ export function useTraffic(
     }
 
     let isDisposed = false
+    let reconnectAttempt = 0
+
+    const scheduleReconnect = () => {
+      if (isDisposed) return
+      const baseDelay = Math.min(1000 * 2 ** reconnectAttempt, 15000)
+      const jitter = Math.round(baseDelay * (0.85 + Math.random() * 0.3))
+      reconnectAttempt += 1
+      reconnectTimeoutRef.current = window.setTimeout(connect, jitter)
+    }
 
     const connect = () => {
       if (isDisposed) return
@@ -49,6 +58,10 @@ export function useTraffic(
         const url = `ws://127.0.0.1:${port}/traffic${tokenParam}`
         const ws = new WebSocket(url)
         wsRef.current = ws
+
+        ws.onopen = () => {
+          reconnectAttempt = 0
+        }
 
         ws.onmessage = (event) => {
           if (isDisposed) return
@@ -72,14 +85,10 @@ export function useTraffic(
 
         ws.onclose = () => {
           wsRef.current = null
-          if (!isDisposed) {
-            reconnectTimeoutRef.current = window.setTimeout(connect, 2000)
-          }
+          scheduleReconnect()
         }
       } catch {
-        if (!isDisposed) {
-          reconnectTimeoutRef.current = window.setTimeout(connect, 2000)
-        }
+        scheduleReconnect()
       }
     }
 

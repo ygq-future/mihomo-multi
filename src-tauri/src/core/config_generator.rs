@@ -452,14 +452,14 @@ impl MinimalRuntimeConfig {
         let listen_addr = if params.allow_lan { "0.0.0.0" } else { "127.0.0.1" };
         let bind_addr = if params.allow_lan { "*" } else { "127.0.0.1" };
 
+        let name_key = serde_yaml_ng::Value::String("name".to_string());
+        let dialer_key = serde_yaml_ng::Value::String("dialer-proxy".to_string());
+
         let available_proxy_names: HashSet<String> = proxies
             .iter()
             .filter_map(|p| {
-                p.as_mapping().and_then(|m| {
-                    m.get(serde_yaml_ng::Value::String("name".to_string()))
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string())
-                })
+                p.as_mapping()
+                    .and_then(|m| m.get(&name_key).and_then(|v| v.as_str()).map(|s| s.to_string()))
             })
             .collect();
 
@@ -499,12 +499,8 @@ impl MinimalRuntimeConfig {
         if has_chains {
             for proxy in &proxies {
                 if let Some(map) = proxy.as_mapping() {
-                    let name = map
-                        .get(serde_yaml_ng::Value::String("name".to_string()))
-                        .and_then(|value| value.as_str());
-                    let dialer = map
-                        .get(serde_yaml_ng::Value::String("dialer-proxy".to_string()))
-                        .and_then(|value| value.as_str());
+                    let name = map.get(&name_key).and_then(|value| value.as_str());
+                    let dialer = map.get(&dialer_key).and_then(|value| value.as_str());
                     if let (Some(name), Some(dialer)) = (name, dialer) {
                         upstream_dialers.insert(name, dialer);
                     }
@@ -1011,10 +1007,7 @@ impl MinimalRuntimeConfig {
             let mut probe_proxies = Vec::with_capacity(proxies.len() + 1);
             probe_proxies.push("DIRECT".to_string());
             for p in &proxies {
-                if let Some(name) = p.as_mapping().and_then(|m| {
-                    m.get(serde_yaml_ng::Value::String("name".to_string()))
-                        .and_then(|v| v.as_str())
-                }) {
+                if let Some(name) = p.as_mapping().and_then(|m| m.get(&name_key).and_then(|v| v.as_str())) {
                     probe_proxies.push(name.to_string());
                 }
             }

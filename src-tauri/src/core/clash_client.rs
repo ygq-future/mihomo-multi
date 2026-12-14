@@ -32,7 +32,6 @@ pub struct ProxyDetail {
 #[derive(Clone)]
 pub struct ClashApiClient {
     base_url: String,
-    secret: String,
     http_client: reqwest::Client,
 }
 
@@ -56,8 +55,20 @@ impl ClashApiClient {
 
         Self {
             base_url: format!("http://127.0.0.1:{}", controller_port),
-            secret: trimmed_secret.to_string(),
             http_client,
+        }
+    }
+
+    async fn expect_empty_success(resp: reqwest::Response, action_desc: &str) -> AppResult<()> {
+        let status = resp.status();
+        if status.is_success() || status.as_u16() == 204 {
+            Ok(())
+        } else {
+            let error_text = resp.text().await.unwrap_or_default();
+            Err(AppError::ExternalController(format!(
+                "Mihomo {} failed with status {}: {}",
+                action_desc, status, error_text
+            )))
         }
     }
 
@@ -70,26 +81,19 @@ impl ClashApiClient {
 
         debug!("Sending config reload request to '{}' with path: {}", url, config_path);
 
-        let mut req = self.http_client.put(&url).json(&payload);
-        if !self.secret.is_empty() {
-            req = req.header(AUTHORIZATION, format!("Bearer {}", self.secret));
-        }
-
-        let resp = req.send().await.map_err(|err| {
+        let resp = self.http_client.put(&url).json(&payload).send().await.map_err(|err| {
             AppError::ExternalController(format!("Failed to connect to Mihomo external controller: {}", err))
         })?;
 
-        let status = resp.status();
-        if status.is_success() || status.as_u16() == 204 {
-            info!("Mihomo configuration reloaded successfully");
-            Ok(())
-        } else {
-            let error_text = resp.text().await.unwrap_or_default();
-            error!("Mihomo reload config failed (status {}): {}", status, error_text);
-            Err(AppError::ExternalController(format!(
-                "Mihomo config reload failed with status {}: {}",
-                status, error_text
-            )))
+        match Self::expect_empty_success(resp, "config reload").await {
+            Ok(()) => {
+                info!("Mihomo configuration reloaded successfully");
+                Ok(())
+            }
+            Err(err) => {
+                error!("{}", err);
+                Err(err)
+            }
         }
     }
 
@@ -110,12 +114,10 @@ impl ClashApiClient {
 
         let client_timeout = Duration::from_millis(u64::from(actual_timeout) + 1500);
 
-        let mut req = self.http_client.get(&request_url).timeout(client_timeout);
-        if !self.secret.is_empty() {
-            req = req.header(AUTHORIZATION, format!("Bearer {}", self.secret));
-        }
-
-        let resp = req
+        let resp = self
+            .http_client
+            .get(&request_url)
+            .timeout(client_timeout)
             .send()
             .await
             .map_err(|err| AppError::ExternalController(format!("Request to Mihomo delay API failed: {}", err)))?;
@@ -214,23 +216,19 @@ impl ClashApiClient {
         let encoded_name = urlencoding::encode(name);
         let request_url = format!("{}/proxies/{}", self.base_url, encoded_name);
 
-        let mut req = self.http_client.get(&request_url).timeout(Duration::from_secs(5));
-        if !self.secret.is_empty() {
-            req = req.header(AUTHORIZATION, format!("Bearer {}", self.secret));
-        }
-
-        let resp = req
+        let resp = self
+            .http_client
+            .get(&request_url)
+            .timeout(Duration::from_secs(5))
             .send()
             .await
             .map_err(|err| AppError::ExternalController(format!("Failed to connect to Mihomo proxies API: {}", err)))?;
 
         let status = resp.status();
         if status.is_success() {
-            let detail: ProxyDetail = resp
-                .json()
+            resp.json::<ProxyDetail>()
                 .await
-                .map_err(|err| AppError::ExternalController(format!("Failed to parse proxy detail JSON: {}", err)))?;
-            Ok(detail)
+                .map_err(|err| AppError::ExternalController(format!("Failed to parse proxy detail JSON: {}", err)))
         } else {
             let error_text = resp.text().await.unwrap_or_default();
             Err(AppError::ExternalController(format!(
@@ -248,29 +246,22 @@ impl ClashApiClient {
             "name": proxy_name,
         });
 
-        let mut req = self
+        let resp = self
             .http_client
             .put(&request_url)
             .json(&payload)
-            .timeout(Duration::from_secs(5));
-        if !self.secret.is_empty() {
-            req = req.header(AUTHORIZATION, format!("Bearer {}", self.secret));
-        }
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .map_err(|err| {
+                AppError::ExternalController(format!("Failed to connect to Mihomo proxy selector API: {}", err))
+            })?;
 
-        let resp = req.send().await.map_err(|err| {
-            AppError::ExternalController(format!("Failed to connect to Mihomo proxy selector API: {}", err))
-        })?;
-
-        let status = resp.status();
-        if status.is_success() || status.as_u16() == 204 {
-            Ok(())
-        } else {
-            let error_text = resp.text().await.unwrap_or_default();
-            Err(AppError::ExternalController(format!(
-                "Failed to select proxy '{}' in group '{}' (status {}): {}",
-                proxy_name, group_name, status, error_text
-            )))
-        }
+        Self::expect_empty_success(
+            resp,
+            &format!("select proxy '{}' in group '{}'", proxy_name, group_name),
+        )
+        .await
     }
 
     /// Triggers healthcheck and latency test for an entire proxy group via GET /group/{name}/delay
@@ -293,14 +284,15 @@ impl ClashApiClient {
 
         let client_timeout = Duration::from_millis(u64::from(actual_timeout) + 1500);
 
-        let mut req = self.http_client.get(&request_url).timeout(client_timeout);
-        if !self.secret.is_empty() {
-            req = req.header(AUTHORIZATION, format!("Bearer {}", self.secret));
-        }
-
-        let resp = req.send().await.map_err(|err| {
-            AppError::ExternalController(format!("Request to Mihomo group delay API failed: {}", err))
-        })?;
+        let resp = self
+            .http_client
+            .get(&request_url)
+            .timeout(client_timeout)
+            .send()
+            .await
+            .map_err(|err| {
+                AppError::ExternalController(format!("Request to Mihomo group delay API failed: {}", err))
+            })?;
 
         let status = resp.status();
         if status.is_success() {
@@ -322,21 +314,16 @@ impl ClashApiClient {
     /// Fetch current active connections snapshot via GET /connections
     pub async fn get_connections(&self) -> AppResult<ConnectionSnapshot> {
         let request_url = format!("{}/connections", self.base_url);
-        let mut req = self.http_client.get(&request_url);
-        if !self.secret.is_empty() {
-            req = req.header(AUTHORIZATION, format!("Bearer {}", self.secret));
-        }
 
-        let resp = req.send().await.map_err(|err| {
+        let resp = self.http_client.get(&request_url).send().await.map_err(|err| {
             AppError::ExternalController(format!("Request to Mihomo connections API failed: {}", err))
         })?;
 
         let status = resp.status();
         if status.is_success() {
-            let snapshot = resp.json::<ConnectionSnapshot>().await.map_err(|err| {
+            resp.json::<ConnectionSnapshot>().await.map_err(|err| {
                 AppError::ExternalController(format!("Failed to parse Mihomo connections response: {}", err))
-            })?;
-            Ok(snapshot)
+            })
         } else {
             let error_text = resp.text().await.unwrap_or_default();
             Err(AppError::ExternalController(format!(
@@ -348,26 +335,15 @@ impl ClashApiClient {
 
     async fn delete_endpoint(&self, endpoint: &str, action_desc: &str) -> AppResult<()> {
         let request_url = format!("{}/{}", self.base_url, endpoint);
-        let mut req = self.http_client.delete(&request_url);
-        if !self.secret.is_empty() {
-            req = req.header(AUTHORIZATION, format!("Bearer {}", self.secret));
-        }
 
-        let resp = req
+        let resp = self
+            .http_client
+            .delete(&request_url)
             .send()
             .await
             .map_err(|err| AppError::ExternalController(format!("Request to {} failed: {}", action_desc, err)))?;
 
-        let status = resp.status();
-        if status.is_success() || status.as_u16() == 204 {
-            Ok(())
-        } else {
-            let error_text = resp.text().await.unwrap_or_default();
-            Err(AppError::ExternalController(format!(
-                "Mihomo {} API returned {}: {}",
-                action_desc, status, error_text
-            )))
-        }
+        Self::expect_empty_success(resp, action_desc).await
     }
 
     /// Close a single active connection via DELETE /connections/{id}

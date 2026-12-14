@@ -261,6 +261,21 @@ async fn download_with_fallback(
     )))
 }
 
+fn build_mrs_http_client(timeout_secs: u64, purpose_zh: &str, purpose_en: &str) -> AppResult<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(crate::constants::APP_USER_AGENT)
+        .tcp_nodelay(true)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| {
+            AppError::Internal(crate::tr!(
+                format!("构建 MRS 规则{purpose_zh} HTTP 客户端失败: {e}"),
+                format!("Failed to build HTTP client for MRS {purpose_en}: {e}"),
+            ))
+        })
+}
+
 pub async fn ensure_mrs_rules<R: tauri::Runtime>(app: Option<&tauri::AppHandle<R>>, work_dir: &Path) -> AppResult<()> {
     let rules_dir = get_rules_dir(work_dir);
     std::fs::create_dir_all(&rules_dir).map_err(AppError::Io)?;
@@ -276,25 +291,25 @@ pub async fn ensure_mrs_rules<R: tauri::Runtime>(app: Option<&tauri::AppHandle<R
         return Ok(());
     }
 
-    // 2. Download missing rules
-    let client = reqwest::Client::builder()
-        .user_agent(crate::constants::APP_USER_AGENT)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| {
-            AppError::Internal(crate::tr!(
-                format!("构建 MRS 规则下载 HTTP 客户端失败: {e}"),
-                format!("Failed to build HTTP client for MRS download: {e}"),
-            ))
-        })?;
+    // 2. Download missing rules concurrently
+    let client = build_mrs_http_client(30, "下载", "download")?;
+    let mut join_set = tokio::task::JoinSet::new();
 
     for (filename, _, urls) in MRS_RULES {
-        if status.missing.contains(&filename.to_string()) {
+        if status.missing.iter().any(|missing| missing == filename) {
+            let client = client.clone();
             let dest = rules_dir.join(filename);
-            if let Err(e) = download_with_fallback(&client, urls, &dest, filename).await {
-                warn!("Failed to download {}: {}", filename, e);
-            }
+            join_set.spawn(async move {
+                if let Err(e) = download_with_fallback(&client, urls, &dest, filename).await {
+                    warn!("Failed to download {}: {}", filename, e);
+                }
+            });
+        }
+    }
+
+    while let Some(res) = join_set.join_next().await {
+        if let Err(e) = res {
+            warn!("MRS download task join error: {}", e);
         }
     }
 
@@ -308,24 +323,32 @@ pub async fn update_mrs_rules(work_dir: &Path) -> AppResult<MrsRulesInfo> {
     cleanup_temp_files(&rules_dir);
     cleanup_legacy_geo_files(work_dir);
 
-    let client = reqwest::Client::builder()
-        .user_agent(crate::constants::APP_USER_AGENT)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(45))
-        .build()
-        .map_err(|e| {
-            AppError::Internal(crate::tr!(
-                format!("构建 MRS 规则更新 HTTP 客户端失败: {e}"),
-                format!("Failed to build HTTP client for MRS update: {e}"),
-            ))
-        })?;
+    let client = build_mrs_http_client(45, "更新", "update")?;
+    let mut join_set = tokio::task::JoinSet::new();
+
+    for (filename, _, urls) in MRS_RULES {
+        let client = client.clone();
+        let dest = rules_dir.join(filename);
+        join_set.spawn(async move {
+            match download_with_fallback(&client, urls, &dest, filename).await {
+                Ok(()) => None,
+                Err(e) => {
+                    warn!("Failed to update {}: {}", filename, e);
+                    Some((*filename).to_string())
+                }
+            }
+        });
+    }
 
     let mut failed = Vec::new();
-    for (filename, _, urls) in MRS_RULES {
-        let dest = rules_dir.join(filename);
-        if let Err(e) = download_with_fallback(&client, urls, &dest, filename).await {
-            warn!("Failed to update {}: {}", filename, e);
-            failed.push((*filename).to_string());
+    while let Some(res) = join_set.join_next().await {
+        match res {
+            Ok(Some(filename)) => failed.push(filename),
+            Ok(None) => {}
+            Err(e) => {
+                warn!("MRS update task join error: {}", e);
+                failed.push("task_join_error".to_string());
+            }
         }
     }
 

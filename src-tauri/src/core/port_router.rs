@@ -123,6 +123,13 @@ impl PortRouter {
         list
     }
 
+    /// Returns `(total_ports, active_ports)` without cloning port mappings.
+    pub fn get_summary_counts(&self) -> (usize, usize) {
+        let guard = self.ports.read();
+        let active_ports = guard.iter().filter(|p| p.enabled).count();
+        (guard.len(), active_ports)
+    }
+
     pub fn get_port_mapping_by_id(&self, id: &str) -> Option<PortMapping> {
         self.ports.read().iter().find(|p| p.id == id).cloned()
     }

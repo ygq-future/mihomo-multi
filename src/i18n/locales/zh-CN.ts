@@ -158,6 +158,8 @@ export const zhCN = {
     '本地端口 {port} 已被其他应用程序占用，已自动跳过监听',
   'ports.statusFallbackActive':
     '主节点连接异常，当前正由同地区备用节点兜底监听中',
+  'ports.statusNodeTimeout': '当前生效节点连接超时或不可达',
+  'ports.statusBothTimeout': '主节点与备用节点均已超时，当前端口不可用',
   'ports.statusListening': '正常监听中',
   'ports.directBadgeTitle': '此端口流量全量直通公网，不走任何代理',
   'ports.directBadge': '直通',

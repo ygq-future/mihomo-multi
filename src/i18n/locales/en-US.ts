@@ -175,6 +175,10 @@ export const enUS: Record<TranslationKey, string> = {
     'Local port {port} is occupied by another application and was skipped',
   'ports.statusFallbackActive':
     'Primary node failed; currently using same-region fallback node',
+  'ports.statusNodeTimeout':
+    'Active node timed out or is currently unreachable',
+  'ports.statusBothTimeout':
+    'Both primary and fallback nodes timed out; this port is unavailable',
   'ports.statusListening': 'Listening normally',
   'ports.directBadgeTitle':
     'All traffic on this port goes directly to the internet without any proxy',

@@ -576,12 +576,11 @@ export const createProxySlice: StateCreator<ProxySlice, [], [], ProxySlice> = (
 
   handleLatencyUpdate: (payload: LatencyUpdatePayload) => {
     set((state) => {
-      const nextLatencies = {
-        ...state.latencies,
-        [payload.name]: payload.latency,
-      }
+      const nextLatencies = { ...state.latencies }
       if (payload.runtimeName) {
         nextLatencies[payload.runtimeName] = payload.latency
+      } else {
+        nextLatencies[payload.name] = payload.latency
       }
 
       const nextTestingNodes = { ...state.testingNodeNames }
@@ -591,6 +590,7 @@ export const createProxySlice: StateCreator<ProxySlice, [], [], ProxySlice> = (
       }
 
       const rootState = state as unknown as {
+        profiles?: Array<{ id: string; name: string }>
         portMappings?: PortMapping[]
         testingPortIds?: Record<string, boolean>
       }
@@ -598,6 +598,9 @@ export const createProxySlice: StateCreator<ProxySlice, [], [], ProxySlice> = (
       let updatedMappings = false
       let nextPortMappings = rootState.portMappings
       if (nextPortMappings) {
+        const profileNameById = new Map(
+          (rootState.profiles || []).map((prof) => [prof.id, prof.name]),
+        )
         const mapped = nextPortMappings.map((p) => {
           const isChain = Boolean(p.residentialProxyId || p.chainExitNodeName)
           let matched = false
@@ -607,11 +610,14 @@ export const createProxySlice: StateCreator<ProxySlice, [], [], ProxySlice> = (
             matched = payload.name === `chain-${p.port}`
           } else if (payload.mappingId && p.id === payload.mappingId) {
             matched = true
-          } else if (
-            p.nodeName === payload.name ||
-            (payload.runtimeName && p.nodeName === payload.runtimeName)
-          ) {
-            matched = true
+          } else if (payload.runtimeName) {
+            const pName = profileNameById.get(p.profileId)
+            const portRuntimeKey = pName
+              ? `[${pName}] ${p.nodeName}`
+              : p.nodeName
+            matched = portRuntimeKey === payload.runtimeName
+          } else {
+            matched = p.nodeName === payload.name
           }
           if (matched && p.latency !== payload.latency) {
             updatedMappings = true

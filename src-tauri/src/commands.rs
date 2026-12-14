@@ -18,13 +18,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[tauri::command]
 pub async fn get_app_status(state: State<'_, AppState>) -> Result<AppStatus, String> {
     let core = state.engine.get_status();
-    let profiles = state.profile_manager.get_profiles();
-    let total_profiles = profiles.len();
-    let total_nodes = profiles.iter().map(|p| p.node_count).sum();
-
-    let port_mappings = state.port_router.get_port_mappings();
-    let total_ports = port_mappings.len();
-    let active_ports = port_mappings.iter().filter(|p| p.enabled).count();
+    let (total_profiles, total_nodes) = state.profile_manager.get_summary_counts();
+    let (total_ports, active_ports) = state.port_router.get_summary_counts();
 
     Ok(AppStatus {
         core,
@@ -927,6 +922,21 @@ pub async fn test_all_port_mappings_delay(
 /// while throttling `latencies.json` disk writes to avoid frequent I/O on every 5s tick.
 const FALLBACK_LATENCY_PERSIST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Checks whether a Mihomo fallback group's active proxy is the configured fallback node.
+/// Uses exact runtime-name equality so cross-profile identical node names or suffix matches
+/// never misclassify a healthy primary node as an active fallback.
+fn is_fallback_node_active(
+    active_node: &str,
+    primary_runtime_name: &str,
+    fb_runtime_name: &str,
+    fallback_node: &str,
+) -> bool {
+    if active_node == fb_runtime_name {
+        return true;
+    }
+    active_node != primary_runtime_name && active_node == fallback_node
+}
+
 /// Resolve displayed node latency with Mihomo kernel history as the runtime source of truth.
 /// Falls back to cached/persisted latency only when the kernel has no history yet.
 fn resolve_fallback_node_latency(
@@ -1084,16 +1094,6 @@ pub async fn get_port_fallback_statuses(
         let primary_profile_enabled = profile_enabled_map.get(&m.profile_id).copied().unwrap_or(false);
         let fb_profile_enabled = profile_enabled_map.get(fb_profile_id).copied().unwrap_or(false);
 
-        let group_name = format!("fb-{}", m.port);
-        let mut is_fallback_active = if m.manual_fallback {
-            true
-        } else if let Ok(detail) = engine.get_proxy_detail(&group_name).await {
-            let active_node = detail.now.clone().unwrap_or_default();
-            active_node.ends_with(&fallback_node)
-        } else {
-            !primary_profile_enabled && fb_profile_enabled
-        };
-
         let primary_runtime_name = if let Some(pname) = profile_map.get(&m.profile_id) {
             format!("[{}] {}", pname, m.node_name)
         } else {
@@ -1104,6 +1104,16 @@ pub async fn get_port_fallback_statuses(
             format!("[{}] {}", pname, fallback_node)
         } else {
             fallback_node.clone()
+        };
+
+        let group_name = format!("fb-{}", m.port);
+        let mut is_fallback_active = if m.manual_fallback {
+            true
+        } else if let Ok(detail) = engine.get_proxy_detail(&group_name).await {
+            let active_node = detail.now.unwrap_or_default();
+            is_fallback_node_active(&active_node, &primary_runtime_name, &fb_runtime_name, &fallback_node)
+        } else {
+            !primary_profile_enabled && fb_profile_enabled
         };
 
         let cached_primary_entry = state
@@ -1149,7 +1159,8 @@ pub async fn get_port_fallback_statuses(
                 .await;
             if let Ok(detail) = engine.get_proxy_detail(&group_name).await {
                 let active_node = detail.now.unwrap_or_default();
-                is_fallback_active = active_node.ends_with(&fallback_node);
+                is_fallback_active =
+                    is_fallback_node_active(&active_node, &primary_runtime_name, &fb_runtime_name, &fallback_node);
             }
             if let Ok(p_detail) = engine.get_proxy_detail(&primary_runtime_name).await
                 && let Some(last) = p_detail.history.last()
@@ -1211,7 +1222,8 @@ pub async fn get_port_fallback_statuses(
                 .await;
             if let Ok(detail) = engine.get_proxy_detail(&group_name).await {
                 let active_node = detail.now.unwrap_or_default();
-                is_fallback_active = active_node.ends_with(&fallback_node);
+                is_fallback_active =
+                    is_fallback_node_active(&active_node, &primary_runtime_name, &fb_runtime_name, &fallback_node);
             }
             if let Ok(p_detail) = engine.get_proxy_detail(&primary_runtime_name).await
                 && let Some(last) = p_detail.history.last()
@@ -2727,5 +2739,39 @@ mod tests {
         // Custom URL only rechecks itself
         let custom = build_recheck_urls("https://internal.example.com/health");
         assert_eq!(custom, vec!["https://internal.example.com/health"]);
+    }
+
+    #[test]
+    fn test_is_fallback_node_active_prevents_cross_profile_and_suffix_false_positives() {
+        // Cross-profile identical node names: active primary must never be classified as fallback
+        assert!(!is_fallback_node_active(
+            "[SubA] HK-01",
+            "[SubA] HK-01",
+            "[SubB] HK-01",
+            "HK-01",
+        ));
+        assert!(is_fallback_node_active(
+            "[SubB] HK-01",
+            "[SubA] HK-01",
+            "[SubB] HK-01",
+            "HK-01",
+        ));
+
+        // Suffix collision within same profile: active primary must not match shorter fallback suffix
+        assert!(!is_fallback_node_active(
+            "[SubA] HK-01",
+            "[SubA] HK-01",
+            "[SubA] 01",
+            "01",
+        ));
+        assert!(is_fallback_node_active("[SubA] 01", "[SubA] HK-01", "[SubA] 01", "01",));
+
+        // Unnamespaced DIRECT fallback still matches exactly
+        assert!(is_fallback_node_active(
+            "DIRECT",
+            "[SubA] HK-01",
+            "[SubA] DIRECT",
+            "DIRECT",
+        ));
     }
 }

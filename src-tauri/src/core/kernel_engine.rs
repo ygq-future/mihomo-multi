@@ -512,7 +512,7 @@ impl KernelEngine {
         MinimalRuntimeConfig::with_mappings(params, mappings, raw_proxies, profile_names)
     }
 
-    /// Filters port mappings for availability using port probe and core PID awareness.
+    /// Filters port mappings for availability using a single port table snapshot and core PID awareness.
     pub fn filter_available_mappings(
         &self,
         mappings: &[PortMapping],
@@ -520,19 +520,20 @@ impl KernelEngine {
     ) -> (Vec<PortMapping>, HashSet<u16>) {
         let core_status = self.get_status();
         let my_core_pid = if core_status.running { core_status.pid } else { None };
+        let snapshot = port_probe::PortTableSnapshot::capture();
 
         let mut occupied_set = HashSet::new();
-        let mut active_mappings = Vec::new();
+        let mut active_mappings = Vec::with_capacity(mappings.len());
 
         for m in mappings {
             if m.enabled {
                 let transport = port_probe::transport_for(m.protocol);
-                if port_probe::is_port_available(m.port, transport, allow_lan, my_core_pid) {
+                if snapshot.is_port_available(m.port, transport, allow_lan, my_core_pid) {
                     active_mappings.push(m.clone());
                     continue;
                 }
 
-                match port_probe::find_port_conflict(m.port, transport, my_core_pid) {
+                match snapshot.find_conflict(m.port, transport, my_core_pid) {
                     Some(conflict) => warn!(
                         port = m.port,
                         transport = ?conflict.transport,

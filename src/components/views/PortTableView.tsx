@@ -53,6 +53,7 @@ import {
   isNodeEgressProbing,
   lookupNodeEgressInfo,
 } from '../../utils/proxy'
+import { resolvePortCardState } from '../../utils/portCardState'
 import {
   Badge,
   Button,
@@ -1948,19 +1949,54 @@ export const PortTableView: React.FC = () => {
               const profileName =
                 primaryProfile?.name || t('ports.unknownProfile')
               const drift = driftMap[m.id]
-              const isDrifted = drift && drift.status !== 'healthy'
-              const nodeKey = profileName
-                ? `[${profileName}] ${m.nodeName}`
-                : m.nodeName
-
-              const latency = isChainPort
-                ? m.latency
-                : nodeKey in latencies && latencies[nodeKey] !== undefined
-                  ? latencies[nodeKey]
-                  : m.nodeName in latencies &&
-                      latencies[m.nodeName] !== undefined
-                    ? latencies[m.nodeName]
-                    : m.latency
+              const fbProfileId = m.fallbackProfileId || m.profileId
+              const fbProfile = fbProfileId
+                ? profileById[fbProfileId]
+                : undefined
+              const fbProfileName = fbProfile?.name || profileName
+              const isCurrentSystemProxy =
+                config?.systemProxyEnabled && config?.systemProxyPort === m.port
+              const pendingState = pendingPortStates[m.id]
+              const isEffectiveTun = Boolean(
+                config?.tunEnabled && config?.tunPort === m.port,
+              )
+              const isEffectiveSystemProxy = Boolean(
+                pendingState !== undefined
+                  ? pendingState === 'systemProxy'
+                  : isCurrentSystemProxy,
+              )
+              const isEffectiveEnabled =
+                pendingState !== undefined
+                  ? pendingState !== 'disabled'
+                  : m.enabled
+              const cardState = resolvePortCardState({
+                mapping: m,
+                isDirectCard,
+                isChainPort,
+                isEffectiveEnabled,
+                isEffectiveSystemProxy,
+                isEffectiveTun,
+                isRunning,
+                coreStatusKnown: coreStatus !== null,
+                isOccupied: occupiedPorts.includes(m.port),
+                drift,
+                primaryProfile,
+                fallbackProfile: fbProfile,
+                fallbackStatus: fallbackStatuses[m.id],
+                latencies,
+                timeoutLimit: config?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+              })
+              const {
+                primaryNodeKey: nodeKey,
+                fallbackNodeKey: fbNodeKey,
+                primaryLatency: latency,
+                fallbackLatency: fbLatency,
+                hasFallback,
+                isManualFallback,
+                isAutoFallbackActive,
+                isDrifted,
+                isPrimaryTimeout,
+              } = cardState
               const latencyProps = getLatencyBadgeProps(latency, isTesting)
 
               // User-edited descriptions stay verbatim; only the untouched
@@ -1979,63 +2015,12 @@ export const PortTableView: React.FC = () => {
                     ? 'warning'
                     : 'secondary'
 
-              // State warning priorities:
-              // 1. Highest: Kernel Stopped Warning (Amber)
-              const isStoppedWarning =
-                coreStatus !== null && !isRunning && m.enabled
-              // 2. Secondary: Port Occupied Conflict Warning (Rose)
-              const isOccupiedWarning =
-                isRunning && m.enabled && occupiedPorts.includes(m.port)
-              // 3. Fallback Degraded Warning (Amber)
-              const fbStatus = fallbackStatuses[m.id]
-              const hasFallback = Boolean(m.fallbackNodeName)
-              const isManualFallback = m.manualFallback ?? false
-              const isAutoFallbackActive =
-                !isManualFallback &&
-                Boolean(fbStatus?.isFallbackActive && !fbStatus?.manualFallback)
-              const timeoutLimit = config?.timeoutMs ?? DEFAULT_TIMEOUT_MS
-              const isPrimaryTimeout =
-                latency === null ||
-                (typeof latency === 'number' && latency >= timeoutLimit) ||
-                (isAutoFallbackActive && latency === undefined)
-              const isFallbackWarning =
-                isRunning && m.enabled && hasFallback && isAutoFallbackActive
-              const fbProfileId = m.fallbackProfileId || m.profileId
-              const fbProfile = fbProfileId
-                ? profileById[fbProfileId]
-                : undefined
-              const fbProfileName = fbProfile?.name || profileName
-              const fbNodeKey =
-                fbProfileName && m.fallbackNodeName
-                  ? `[${fbProfileName}] ${m.fallbackNodeName}`
-                  : m.fallbackNodeName || ''
-              const fbLatency = m.fallbackNodeName
-                ? fbNodeKey in latencies && latencies[fbNodeKey] !== undefined
-                  ? latencies[fbNodeKey]
-                  : m.fallbackNodeName in latencies &&
-                      latencies[m.fallbackNodeName] !== undefined
-                    ? latencies[m.fallbackNodeName]
-                    : undefined
-                : undefined
               const isTestingFb =
                 testingFbPortIds[m.id] || isTestingAllPorts || false
               const fbLatencyProps = getLatencyBadgeProps(
                 fbLatency,
                 isTestingFb,
               )
-              const isCurrentSystemProxy =
-                config?.systemProxyEnabled && config?.systemProxyPort === m.port
-              const pendingState = pendingPortStates[m.id]
-              const isEffectiveTun =
-                config?.tunEnabled && config?.tunPort === m.port
-              const isEffectiveSystemProxy =
-                pendingState !== undefined
-                  ? pendingState === 'systemProxy'
-                  : isCurrentSystemProxy
-              const isEffectiveEnabled =
-                pendingState !== undefined
-                  ? pendingState !== 'disabled'
-                  : m.enabled
               const sliderValue =
                 pendingState !== undefined
                   ? pendingState === 'disabled'
@@ -2128,23 +2113,7 @@ export const PortTableView: React.FC = () => {
                         : isCardRecentlySwapped
                           ? 'brightness-110'
                           : ''
-                  } ${
-                    isStoppedWarning
-                      ? 'border-amber-500/40 bg-amber-500/5 dark:bg-amber-500/10 hover:border-primary/40'
-                      : isOccupiedWarning
-                        ? 'border-rose-500/40 bg-rose-500/5 dark:bg-rose-500/10 hover:border-primary/40'
-                        : !isEffectiveEnabled
-                          ? 'bg-card/40 border-primary/20 hover:border-primary/40 opacity-70'
-                          : isDrifted
-                            ? 'border-amber-500/40 bg-amber-500/5 dark:bg-amber-500/10 hover:border-primary/40'
-                            : isFallbackWarning
-                              ? 'border-amber-500/60 bg-amber-500/5 dark:bg-amber-500/10 hover:border-primary/40'
-                              : isEffectiveTun
-                                ? 'border-purple-500/70 bg-purple-500/[0.04] dark:bg-purple-500/[0.08] ring-1 ring-purple-500/30 hover:border-purple-500/90'
-                                : isEffectiveSystemProxy
-                                  ? 'border-sky-500/70 bg-sky-500/[0.04] dark:bg-sky-500/[0.08] ring-1 ring-sky-500/30 hover:border-sky-500/90'
-                                  : 'bg-card border-border hover:border-primary/40'
-                  }`}
+                  } ${cardState.cardFrameClass}`}
                 >
                   {cardDrag &&
                     !isCardDragging &&
@@ -2206,80 +2175,81 @@ export const PortTableView: React.FC = () => {
                       )}
                       {!isDirectCard &&
                         (() => {
-                          const primaryProfile = profiles.find(
-                            (p) => p.id === m.profileId,
-                          )
-                          const fallbackProfile = m.fallbackProfileId
-                            ? profiles.find((p) => p.id === m.fallbackProfileId)
-                            : undefined
-                          const primaryDisabled =
-                            primaryProfile && !primaryProfile.enabled
-                              ? primaryProfile
-                              : null
-                          const fallbackDisabled =
-                            fallbackProfile && !fallbackProfile.enabled
-                              ? fallbackProfile
-                              : null
-                          const usingFallback =
-                            Boolean(m.manualFallback) || isAutoFallbackActive
-                          const activeDisabled = usingFallback
-                            ? (fallbackDisabled ?? primaryDisabled)
-                            : primaryDisabled
-                          const standbyFallbackDisabled =
-                            !usingFallback && fallbackDisabled
-                              ? fallbackDisabled
-                              : null
+                          if (cardState.health === 'disabled') return null
 
-                          return (
-                            <>
-                              {standbyFallbackDisabled && (
-                                <span
-                                  className="inline-flex shrink-0 cursor-help"
-                                  title={t('ports.profileDisabledWarning', {
-                                    name: standbyFallbackDisabled.name,
-                                  })}
-                                >
-                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                                </span>
-                              )}
-                              {isStoppedWarning ? (
-                                <span
-                                  className="inline-flex shrink-0 cursor-help"
-                                  title={t('ports.statusCoreStopped')}
-                                >
-                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                                </span>
-                              ) : isOccupiedWarning ? (
-                                <span
-                                  className="inline-flex shrink-0 cursor-help"
-                                  title={t('ports.statusOccupied', {
-                                    port: m.port,
-                                  })}
-                                >
-                                  <AlertTriangle className="w-3.5 h-3.5 text-rose-500 animate-pulse" />
-                                </span>
-                              ) : activeDisabled ? (
-                                <span
-                                  className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0 cursor-help"
-                                  title={t('ports.profileDisabledWarning', {
-                                    name: activeDisabled.name,
-                                  })}
-                                />
-                              ) : isFallbackWarning ? (
+                          if (cardState.health === 'core_stopped') {
+                            return (
+                              <span
+                                className="inline-flex shrink-0 cursor-help"
+                                title={t('ports.statusCoreStopped')}
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                              </span>
+                            )
+                          }
+
+                          if (cardState.health === 'error') {
+                            const errorTitle =
+                              cardState.reason === 'occupied'
+                                ? t('ports.statusOccupied', { port: m.port })
+                                : cardState.reason === 'drifted'
+                                  ? drift?.message ||
+                                    t('ports.nodeMissingDirectTitle')
+                                  : cardState.reason ===
+                                      'active_profile_disabled'
+                                    ? t('ports.profileDisabledWarning', {
+                                        name:
+                                          cardState.disabledProfileName ||
+                                          profileName,
+                                      })
+                                    : cardState.reason === 'both_timeout'
+                                      ? t('ports.statusBothTimeout')
+                                      : t('ports.statusNodeTimeout')
+                            return (
+                              <span
+                                className="inline-flex shrink-0 cursor-help"
+                                title={errorTitle}
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-500 animate-pulse" />
+                              </span>
+                            )
+                          }
+
+                          if (cardState.health === 'degraded') {
+                            if (cardState.reason === 'auto_fallback') {
+                              return (
                                 <span
                                   className="inline-flex shrink-0 cursor-help"
                                   title={t('ports.statusFallbackActive')}
                                 >
                                   <ShieldCheck className="w-3.5 h-3.5 text-amber-500 animate-pulse" />
                                 </span>
-                              ) : isEffectiveEnabled && isRunning ? (
-                                <span
-                                  className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0 cursor-help"
-                                  title={t('ports.statusListening')}
-                                />
-                              ) : null}
-                            </>
-                          )
+                              )
+                            }
+                            return (
+                              <span
+                                className="inline-flex shrink-0 cursor-help"
+                                title={t('ports.profileDisabledWarning', {
+                                  name:
+                                    cardState.standbyDisabledProfileName ||
+                                    fbProfileName,
+                                })}
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                              </span>
+                            )
+                          }
+
+                          if (isRunning) {
+                            return (
+                              <span
+                                className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0 cursor-help"
+                                title={t('ports.statusListening')}
+                              />
+                            )
+                          }
+
+                          return null
                         })()}
 
                       <span
@@ -2396,7 +2366,7 @@ export const PortTableView: React.FC = () => {
                           {t('ports.rulesBadge', { count: m.rules.length })}
                         </button>
                       )}
-                      {isStoppedWarning ? (
+                      {cardState.health === 'core_stopped' ? (
                         <span className="text-[10px] text-amber-500 font-medium shrink-0">
                           {t('ports.listeningStopped')}
                         </span>
@@ -2662,7 +2632,7 @@ export const PortTableView: React.FC = () => {
                               </div>
 
                               {/* Main Node Status Badge (only shown when abnormal) */}
-                              {!isChainPort && isPrimaryTimeout && (
+                              {isPrimaryTimeout && (
                                 <Badge
                                   variant="danger"
                                   size="sm"

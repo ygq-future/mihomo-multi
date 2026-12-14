@@ -15,7 +15,14 @@ import {
   XCircle,
 } from 'lucide-react'
 import type React from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from '../../i18n'
 import * as api from '../../services/tauri'
 import { useWindowVisibility } from '../../services/useWindowVisibility'
@@ -52,6 +59,7 @@ export const ConnectionListView: React.FC = () => {
   const [loading, setLoading] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const deferredSearchQuery = useDeferredValue(searchQuery)
   const [selectedPort, setSelectedPort] = useState<string>('all')
   const [selectedProtocol, setSelectedProtocol] = useState<string>('all')
   const [sortField, setSortField] = useState<SortField>('speed')
@@ -238,7 +246,7 @@ export const ConnectionListView: React.FC = () => {
   // Filtered & Sorted connections
   const displayConnections = useMemo(() => {
     if (!snapshot) return []
-    const query = searchQuery.trim().toLowerCase()
+    const query = deferredSearchQuery.trim().toLowerCase()
 
     const filtered = snapshot.connections.filter((c) => {
       if (selectedPort !== 'all') {
@@ -270,6 +278,16 @@ export const ConnectionListView: React.FC = () => {
     })
 
     // Sort connections
+    if (sortField === 'duration') {
+      const startTimeMap = new Map<string, number>()
+      for (const c of filtered) {
+        startTimeMap.set(c.id, Date.parse(c.start) || 0)
+      }
+      return filtered.sort(
+        (a, b) => (startTimeMap.get(a.id) ?? 0) - (startTimeMap.get(b.id) ?? 0),
+      )
+    }
+
     return filtered.sort((a, b) => {
       if (sortField === 'speed') {
         const speedA = connSpeeds[a.id]?.totalSpeed ?? 0
@@ -280,18 +298,13 @@ export const ConnectionListView: React.FC = () => {
       if (sortField === 'download') {
         return b.download - a.download
       }
-      if (sortField === 'duration') {
-        const timeA = new Date(a.start).getTime() || 0
-        const timeB = new Date(b.start).getTime() || 0
-        return timeA - timeB
-      }
       return 0
     })
   }, [
     snapshot,
     selectedPort,
     selectedProtocol,
-    searchQuery,
+    deferredSearchQuery,
     sortField,
     connSpeeds,
   ])

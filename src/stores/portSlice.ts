@@ -307,13 +307,18 @@ export const createPortSlice: StateCreator<
         storeState.fetchConfig?.().catch(() => {})
         storeState.fetchTunStatus?.().catch(() => {})
       }
-      set((state) => ({
-        portMappings: state.portMappings.filter((p) => p.id !== id),
-        portEgressIps: {},
-        driftReports,
-        occupiedPorts,
-        portLoading: false,
-      }))
+      set((state) => {
+        const nextFallbackStatuses = { ...state.fallbackStatuses }
+        delete nextFallbackStatuses[id]
+        return {
+          portMappings: state.portMappings.filter((p) => p.id !== id),
+          portEgressIps: {},
+          driftReports,
+          occupiedPorts,
+          fallbackStatuses: nextFallbackStatuses,
+          portLoading: false,
+        }
+      })
     } catch (err) {
       set({
         portLoading: false,
@@ -346,13 +351,24 @@ export const createPortSlice: StateCreator<
           storeState.fetchTunStatus?.().catch(() => {})
         }
       }
-      set((state) => ({
-        portMappings: state.portMappings.map((p) =>
-          p.id === id ? updated : p,
-        ),
-        occupiedPorts,
-        testingPortIds: { ...state.testingPortIds, [id]: false },
-      }))
+      set((state) => {
+        const nextFallbackStatuses =
+          !enabled && id in state.fallbackStatuses
+            ? Object.fromEntries(
+                Object.entries(state.fallbackStatuses).filter(
+                  ([key]) => key !== id,
+                ),
+              )
+            : state.fallbackStatuses
+        return {
+          portMappings: state.portMappings.map((p) =>
+            p.id === id ? updated : p,
+          ),
+          occupiedPorts,
+          fallbackStatuses: nextFallbackStatuses,
+          testingPortIds: { ...state.testingPortIds, [id]: false },
+        }
+      })
       return updated
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err)
@@ -549,18 +565,28 @@ export const createPortSlice: StateCreator<
       const fbProfileId = mapping.fallbackProfileId || mapping.profileId
       const fbProfile = storeState.profiles?.find((p) => p.id === fbProfileId)
       const fbKey = fbProfile ? `[${fbProfile.name}] ${fbName}` : fbName
-      if (
-        storeState.latencies[fbKey] === latency &&
-        storeState.latencies[fbName] === latency
-      ) {
-        return {}
-      }
+      const existingFb = state.fallbackStatuses[id]
+      const nextFallbackStatuses =
+        existingFb && existingFb.fallbackLatency !== latency
+          ? {
+              ...state.fallbackStatuses,
+              [id]: { ...existingFb, fallbackLatency: latency },
+            }
+          : state.fallbackStatuses
+      const latencyPatch =
+        storeState.latencies[fbKey] === latency
+          ? {}
+          : {
+              latencies: {
+                ...storeState.latencies,
+                [fbKey]: latency,
+              },
+            }
       return {
-        latencies: {
-          ...storeState.latencies,
-          [fbName]: latency,
-          [fbKey]: latency,
-        },
+        ...latencyPatch,
+        ...(nextFallbackStatuses !== state.fallbackStatuses
+          ? { fallbackStatuses: nextFallbackStatuses }
+          : {}),
       }
     }
 
@@ -590,9 +616,69 @@ export const createPortSlice: StateCreator<
       portError: null,
     }))
 
+    const buildPrimaryLatencyPatch = (
+      state: PortSlice,
+      latency: number | null,
+    ) => {
+      const storeState = state as unknown as {
+        profiles?: Array<{ id: string; name: string }>
+        latencies?: Record<string, number | null>
+      }
+      const mapping = state.portMappings.find((m) => m.id === id)
+      const isChain = Boolean(
+        mapping?.residentialProxyId || mapping?.chainExitNodeName,
+      )
+      let latencyPatch: Record<string, unknown> = {}
+      if (mapping && !isChain && storeState.latencies) {
+        const profile = storeState.profiles?.find(
+          (p) => p.id === mapping.profileId,
+        )
+        const primaryKey = profile
+          ? `[${profile.name}] ${mapping.nodeName}`
+          : mapping.nodeName
+        if (storeState.latencies[primaryKey] !== latency) {
+          latencyPatch = {
+            latencies: {
+              ...storeState.latencies,
+              [primaryKey]: latency,
+            },
+          }
+        }
+      }
+
+      const existingFb = state.fallbackStatuses[id]
+      let fallbackPatch: Record<string, unknown> = {}
+      if (existingFb) {
+        const recoveredAutoFallback =
+          typeof latency === 'number' &&
+          !existingFb.manualFallback &&
+          existingFb.isFallbackActive
+        if (existingFb.primaryLatency !== latency || recoveredAutoFallback) {
+          fallbackPatch = {
+            fallbackStatuses: {
+              ...state.fallbackStatuses,
+              [id]: {
+                ...existingFb,
+                primaryLatency: latency,
+                ...(recoveredAutoFallback
+                  ? {
+                      isFallbackActive: false,
+                      activeNode: existingFb.primaryNode,
+                    }
+                  : {}),
+              },
+            },
+          }
+        }
+      }
+
+      return { ...latencyPatch, ...fallbackPatch }
+    }
+
     try {
       const latency = await api.testPortMappingDelay(id, testUrl, timeoutMs)
       set((state) => ({
+        ...buildPrimaryLatencyPatch(state, latency),
         portMappings: state.portMappings.map((p) =>
           p.id === id ? { ...p, latency } : p,
         ),
@@ -602,12 +688,18 @@ export const createPortSlice: StateCreator<
       return latency
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err)
+      const isCoreNotRunning = api.isCoreNotRunningError(err)
       set((state) => ({
-        portMappings: state.portMappings.map((p) =>
-          p.id === id ? { ...p, latency: null } : p,
-        ),
+        ...(isCoreNotRunning ? {} : buildPrimaryLatencyPatch(state, null)),
+        ...(isCoreNotRunning
+          ? {}
+          : {
+              portMappings: state.portMappings.map((p) =>
+                p.id === id ? { ...p, latency: null } : p,
+              ),
+            }),
         testingPortIds: { ...state.testingPortIds, [id]: false },
-        portError: api.isCoreNotRunningError(err) ? errMsg : state.portError,
+        portError: isCoreNotRunning ? errMsg : state.portError,
       }))
       return null
     }

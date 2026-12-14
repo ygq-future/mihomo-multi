@@ -215,28 +215,25 @@ async fn query_egress_over_endpoints<'a>(
     timeout_ms: Option<u64>,
 ) -> AppResult<DirectEgressInfo> {
     let per_api_timeout = Duration::from_millis(timeout_ms.unwrap_or(PROBE_TIMEOUT_SECS * 1000));
+    let mut builder = reqwest::Client::builder()
+        .user_agent(DEFAULT_USER_AGENT)
+        .tcp_nodelay(true)
+        .timeout(per_api_timeout)
+        .connect_timeout(Duration::from_secs(2))
+        .no_proxy();
+
+    if let Some(p) = port {
+        let proxy_url = format!("{}://127.0.0.1:{}", proxy_scheme, p);
+        builder = builder.proxy(reqwest::Proxy::all(&proxy_url)?);
+    }
+
+    let client = builder
+        .build()
+        .map_err(|e| AppError::Internal(format!("Failed to build HTTP client: {}", e)))?;
+
     let mut last_err = String::new();
 
     for ep in endpoints {
-        let mut builder = reqwest::Client::builder()
-            .user_agent(DEFAULT_USER_AGENT)
-            .timeout(per_api_timeout)
-            .connect_timeout(Duration::from_secs(2));
-
-        if let Some(p) = port {
-            let proxy_url = format!("{}://127.0.0.1:{}", proxy_scheme, p);
-            builder = builder.no_proxy().proxy(reqwest::Proxy::all(&proxy_url)?);
-        } else {
-            builder = builder.no_proxy();
-        }
-        let client = match builder.build() {
-            Ok(c) => c,
-            Err(e) => {
-                last_err = format!("Failed to build HTTP client: {}", e);
-                continue;
-            }
-        };
-
         let start = Instant::now();
         match client.get(ep.url).send().await {
             Ok(resp) => {
