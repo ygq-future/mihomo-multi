@@ -56,7 +56,7 @@ impl TrayLocale {
 
     fn latency_summary(self, reachable: usize, failed: usize) -> String {
         match self {
-            Self::ZhCn => format!("监听端口测速完成：{reachable} 个节点可用，{failed} 个节点超时或失败"),
+            Self::ZhCn => format!("端口延迟测速完成：{reachable} 个节点可用，{failed} 个节点超时或失败"),
             Self::EnUs => {
                 format!("Port latency test finished: {reachable} reachable, {failed} timed out or failed.")
             }

@@ -511,14 +511,14 @@ export const zhCN = {
   'rules.selectPortPlaceholder': '选择关联端口',
   'rules.directPublicLabel': 'DIRECT 直连公网',
   'rules.testBtnSelectSiteFirst': '请先在上方选择或输入目标网站',
-  'rules.testBtnTitle': '测试当前出口访问 {site} 的实际网络握手延迟',
+  'rules.testBtnTitle': '经内核节点/链路组探测当前出口访问 {site} 的延迟',
   'rules.testingBtn': '测速中...',
   'rules.testBtn': '测速网站',
   'rules.testLatencyLabel': '访问延迟:',
   'rules.testExitSuffix': '(出口: {node})',
   'rules.testHintNoSite': '需在上方选定目标网站方可进行访问测速',
   'rules.testHintReady':
-    '点击测速按钮可探测当前出口访问该网站的实际延迟 (超时上限 {timeout}ms)',
+    '点击测速按钮，经内核节点/链路组探测当前出口访问该网站的延迟 (超时上限 {timeout}ms)',
   // Edit Direct Port Modal
   'directPort.defaultDesc': '直连监听 (流量直通不走代理)',
   'directPort.updatedToast': '直连监听端口已更新为 {port}',

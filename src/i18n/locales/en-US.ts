@@ -568,14 +568,14 @@ export const enUS: Record<TranslationKey, string> = {
   'rules.testBtnSelectSiteFirst':
     'Please select or enter a target website above first',
   'rules.testBtnTitle':
-    'Test actual handshake latency to {site} via current exit',
+    'Probe latency to {site} through the kernel node / chain group',
   'rules.testingBtn': 'Testing...',
   'rules.testBtn': 'Test Site',
   'rules.testLatencyLabel': 'Latency:',
   'rules.testExitSuffix': '(Exit: {node})',
   'rules.testHintNoSite': 'Select a target website above to test latency',
   'rules.testHintReady':
-    'Click Test Site to probe actual latency via current exit (timeout {timeout}ms)',
+    'Click Test Site to probe latency through the kernel node / chain group (timeout {timeout}ms)',
   // Edit Direct Port Modal
   'directPort.defaultDesc': 'Direct listener (traffic bypasses proxy)',
   'directPort.updatedToast': 'Direct listener port updated to {port}',

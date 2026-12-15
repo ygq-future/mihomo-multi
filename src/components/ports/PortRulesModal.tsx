@@ -563,7 +563,7 @@ export const PortRulesModal: React.FC<PortRulesModalProps> = ({
   }, [portMappings, mapping, isGlobal])
   const portOptions = useMemo<SelectOption<string>[]>(() => {
     const getPortLatency = (p: PortMapping) => {
-      // 经真实监听端口测得的链路延迟优先展示（住宅链路仅此来源）
+      // 经内核节点/链路组探测得到的链路延迟优先展示（住宅链路仅此来源）
       if (p.latency !== undefined && p.latency !== null && p.latency > 0) {
         return p.latency
       }
@@ -713,7 +713,7 @@ export const PortRulesModal: React.FC<PortRulesModalProps> = ({
   // 目标网站访问测速的超时上限（严格遵从全局配置）
   const testTimeoutMs = config?.timeoutMs || 3000
 
-  // 单项测速：节点按运行时名称直达内核，端口按真实监听端口测完整链路
+  // 单项测速：节点按运行时名称直达内核，端口按其内核节点/链路组探测完整链路
   const handleTestNodeOption = useCallback(
     async (option: SelectOption<string>) => {
       if (
@@ -800,7 +800,7 @@ export const PortRulesModal: React.FC<PortRulesModalProps> = ({
     ],
   )
 
-  // 单项测速：走真实监听端口，住宅链路因此包含「上游 → 住宅出口」全链路
+  // 单项测速：经内核节点/链路组探测，住宅链路因此包含「上游 → 住宅出口」全链路
   const handleTestPortOption = useCallback(
     async (option: SelectOption<string>) => {
       if (
@@ -836,7 +836,7 @@ export const PortRulesModal: React.FC<PortRulesModalProps> = ({
     ],
   )
 
-  // 批量测速：逐个通过真实监听端口探测，过滤结果中不存在的端口直接跳过
+  // 批量测速：逐个经内核节点/链路组探测，过滤结果中不存在的端口直接跳过
   const handleTestPortOptions = useCallback(
     async (options: SelectOption<string>[]) => {
       const testable = options.flatMap((option) => {
@@ -986,7 +986,7 @@ export const PortRulesModal: React.FC<PortRulesModalProps> = ({
         const targetPort = otherPorts.find(
           (p) => p.port.toString() === targetValue,
         )
-        // 端口出口必须经真实监听端口测速，住宅链路才能覆盖完整出口路径
+        // 端口出口必须经内核节点/链路组探测，住宅链路才能覆盖完整出口路径
         if (targetPort) {
           latency = await testPortDelay(
             targetPort.id,
