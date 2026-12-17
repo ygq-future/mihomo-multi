@@ -145,6 +145,16 @@ pub async fn save_config(app: AppHandle, mut config: AppConfig, state: State<'_,
         config.system_proxy_enabled = false;
     }
 
+    // Terminal env proxy binding is owned by the dedicated env proxy transition commands.
+    // Generic settings saves from a stale frontend snapshot must never clear or retarget an
+    // active binding; only allow presetting the port while the binding is disabled.
+    if old_config.env_proxy_enabled {
+        config.env_proxy_enabled = true;
+        config.env_proxy_port = old_config.env_proxy_port;
+    } else {
+        config.env_proxy_enabled = false;
+    }
+
     if config.controller_port != old_config.controller_port {
         let core_status = state.engine.get_status();
         let is_current_active_core_port = core_status.running && core_status.controller_port == config.controller_port;

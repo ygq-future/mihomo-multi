@@ -613,33 +613,28 @@ impl AppState {
         rollback
     }
 
+    fn owns_active_system_proxy(config: &crate::models::AppConfig) -> bool {
+        config.system_proxy_enabled
+            && config
+                .system_proxy_port
+                .is_some_and(crate::core::sysproxy::is_system_proxy_active_on_port)
+    }
+
+    fn owns_active_env_proxy(config: &crate::models::AppConfig) -> bool {
+        config.env_proxy_enabled
+            && config
+                .env_proxy_port
+                .is_some_and(crate::core::sysproxy::is_env_proxy_active_on_port)
+    }
+
     /// EgressGuard: Cleans up OS system proxy and suspended state when stopping the core.
     pub fn deactivate_egress_on_core_stop(&self) {
-        if self.config.read().system_proxy_enabled {
-            let is_dev = self.is_dev_instance();
-            let should_clear = if !is_dev {
-                true
-            } else if let Some(port) = self.config.read().system_proxy_port {
-                crate::core::sysproxy::is_system_proxy_active_on_port(port)
-            } else {
-                false
-            };
-            if should_clear {
-                let _ = crate::core::sysproxy::clear_system_proxy();
-            }
+        let config = self.config.read().clone();
+        if Self::owns_active_system_proxy(&config) {
+            let _ = crate::core::sysproxy::clear_system_proxy();
         }
-        if self.config.read().env_proxy_enabled {
-            let is_dev = self.is_dev_instance();
-            let should_clear = if !is_dev {
-                true
-            } else if let Some(port) = self.config.read().env_proxy_port {
-                crate::core::sysproxy::is_env_proxy_active_on_port(port)
-            } else {
-                false
-            };
-            if should_clear {
-                let _ = crate::core::sysproxy::clear_env_proxy();
-            }
+        if Self::owns_active_env_proxy(&config) {
+            let _ = crate::core::sysproxy::clear_env_proxy();
         }
         self.clear_suspended_system_proxy();
     }
@@ -655,34 +650,15 @@ impl AppState {
     /// Centralized cleanup hook invoked when application exits.
     /// Strictly adheres to AGENTS.md lifecycle safety redline for production instances while
     /// preventing isolated dev instances from clearing the production application's system proxy and environment variables.
-    pub fn cleanup_on_exit(&self, app_handle: &tauri::AppHandle) {
+    pub fn cleanup_on_exit(&self, _app_handle: &tauri::AppHandle) {
         if self.cleanup_done.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
-        let is_dev = cfg!(debug_assertions) || app_handle.config().identifier.ends_with(".dev");
         let config = self.config.read().clone();
-        let should_clear_proxy = if !is_dev {
-            true
-        } else if config.system_proxy_enabled
-            && let Some(port) = config.system_proxy_port
-        {
-            crate::core::sysproxy::is_system_proxy_active_on_port(port)
-        } else {
-            false
-        };
-        if should_clear_proxy {
+        if Self::owns_active_system_proxy(&config) {
             let _ = crate::core::sysproxy::clear_system_proxy();
         }
-        let should_clear_env = if !is_dev {
-            true
-        } else if config.env_proxy_enabled
-            && let Some(port) = config.env_proxy_port
-        {
-            crate::core::sysproxy::is_env_proxy_active_on_port(port)
-        } else {
-            false
-        };
-        if should_clear_env {
+        if Self::owns_active_env_proxy(&config) {
             let _ = crate::core::sysproxy::clear_env_proxy();
         }
         crate::core::ctl_server::remove_ctl_file_if_owned(&self.app_dir, std::process::id());

@@ -171,6 +171,14 @@ pub fn run() {
                 app_dir = parent.join("com.mihomo.multi.dev");
             }
 
+            // Reuse the existing instance instead of spawning a second copy that would share the
+            // same config/core/tray state. Elevated relaunches hand off through `--restart-from-pid`.
+            let is_restart_handoff = std::env::args().any(|arg| arg.starts_with("--restart-from-pid="));
+            if !is_restart_handoff && crate::core::ctl_server::request_existing_instance_show(&app_dir) {
+                info!("Another instance is already running; focusing the existing main window");
+                std::process::exit(0);
+            }
+
             if is_dev_instance {
                 prepare_dev_environment(&app_dir);
             }

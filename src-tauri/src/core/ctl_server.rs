@@ -471,6 +471,7 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("POST", "/v1/ip") => handle_probe_ip(req, state).await,
         ("GET", "/v1/copy") => handle_copy(req, state),
         ("POST", "/v1/lang") => handle_set_lang(req, state),
+        ("POST", "/v1/show") => handle_show_window(state),
         ("POST", "/v1/stop") => handle_stop(state),
         ("POST", path) if path.starts_with("/v1/ports/") => handle_toggle_port(path, state).await,
         _ => HttpResponse::err(404, "Not Found", format!("unknown route: {} {}", req.method, req.path)),
@@ -494,6 +495,62 @@ fn handle_status(state: &AppState) -> HttpResponse {
         language,
     };
     HttpResponse::ok(&resp)
+}
+
+fn handle_show_window(state: &AppState) -> HttpResponse {
+    let Some(app) = state.app_handle.read().clone() else {
+        return HttpResponse::err(
+            503,
+            "Service Unavailable",
+            "application window handle is not ready".to_string(),
+        );
+    };
+    let handle = app.clone();
+    match app.run_on_main_thread(move || crate::tray::ensure_main_window_open(&handle)) {
+        Ok(()) => HttpResponse::ok(&serde_json::json!({ "shown": true })),
+        Err(err) => HttpResponse::err(500, "Internal Server Error", err.to_string()),
+    }
+}
+
+/// Asks an already-running instance to show its main window.
+/// Returns `true` only when a live control server accepted the request.
+pub fn request_existing_instance_show(app_dir: &Path) -> bool {
+    use std::io::{Read, Write};
+
+    let Ok(content) = std::fs::read_to_string(app_dir.join(CTL_FILE_NAME)) else {
+        return false;
+    };
+    let Ok(info) = serde_json::from_str::<CtlDiscoveryInfo>(&content) else {
+        return false;
+    };
+    if info.pid == std::process::id() {
+        return false;
+    }
+
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], info.port));
+    for attempt in 0..5 {
+        if let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)) {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
+            let request = format!(
+                "POST /v1/show HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                info.token
+            );
+            if stream.write_all(request.as_bytes()).is_ok() {
+                let mut buf = [0u8; 64];
+                if let Ok(read) = stream.read(&mut buf)
+                    && read > 0
+                    && String::from_utf8_lossy(&buf[..read]).starts_with("HTTP/1.1 200")
+                {
+                    return true;
+                }
+            }
+        }
+        if attempt < 4 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    false
 }
 
 fn handle_stop(state: &AppState) -> HttpResponse {
