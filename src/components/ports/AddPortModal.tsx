@@ -576,8 +576,8 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
       if (a.profileEnabled !== b.profileEnabled) {
         return a.profileEnabled ? -1 : 1
       }
-      const latencyA = nodeKeyHasLatency(a.displayName, a.name, latencies)
-      const latencyB = nodeKeyHasLatency(b.displayName, b.name, latencies)
+      const latencyA = nodeKeyHasLatency(a.displayName, a.name, sortLatencies)
+      const latencyB = nodeKeyHasLatency(b.displayName, b.name, sortLatencies)
       if ((latencyA === null) !== (latencyB === null)) {
         return latencyA === null ? 1 : -1
       }
@@ -592,7 +592,7 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
 
       return compareNodesByLatencyAndName(a, b, sortLatencies, locale)
     })
-  }, [allAvailableNodes, latencies, sortLatencies, locale, selectedNodeRegion])
+  }, [allAvailableNodes, sortLatencies, locale, selectedNodeRegion])
 
   const nodeOptions = useMemo(() => {
     return sortedNodes.map((n) => {
@@ -970,7 +970,7 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
         if (a.profileEnabled !== b.profileEnabled) {
           return a.profileEnabled ? -1 : 1
         }
-        return compareNodesByLatencyAndName(a, b, latencies, locale)
+        return compareNodesByLatencyAndName(a, b, sortLatencies, locale)
       })
 
     const options: SelectOption<string>[] = [
@@ -1060,6 +1060,7 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
     fallbackProfileId,
     fallbackNodeName,
     latencies,
+    sortLatencies,
     t,
     formatRegionName,
     locale,
