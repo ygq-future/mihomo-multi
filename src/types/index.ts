@@ -20,6 +20,7 @@ export interface ProfileItem {
   lastUpdatedAt: number
   nodeCount: number
   subscriptionInfo?: SubscriptionInfo
+  userAgent?: string | null
   enabled: boolean
 }
 
@@ -342,6 +343,7 @@ export interface AppConfig {
   globalRules?: PortRule[]
   checkUpdateOnStart?: boolean
   uwpAutoExempt?: boolean
+  subscriptionUserAgent?: string | null
   residentialProxies?: ResidentialProxy[]
 }
 

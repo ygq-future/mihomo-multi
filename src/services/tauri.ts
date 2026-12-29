@@ -466,11 +466,12 @@ export const addRemoteProfile = (
   name: string,
   url: string,
   intervalMins: number,
+  userAgent?: string | null,
 ): Promise<ProfileItem> =>
   invokeOrMock(
     'add_remote_profile',
-    (m) => m.addRemoteProfile(name, url, intervalMins),
-    { name, url, intervalMins },
+    (m) => m.addRemoteProfile(name, url, intervalMins, userAgent),
+    { name, url, intervalMins, userAgent: userAgent?.trim() || null },
   )
 
 export const addLocalProfile = (
@@ -490,11 +491,18 @@ export const editProfile = (
   name: string,
   url: string | undefined,
   intervalMins: number,
+  userAgent?: string | null,
 ): Promise<ProfileItem> =>
   invokeOrMock(
     'edit_profile',
-    (m) => m.editProfile(id, name, url, intervalMins),
-    { id, name, url: url || null, intervalMins },
+    (m) => m.editProfile(id, name, url, intervalMins, userAgent),
+    {
+      id,
+      name,
+      url: url || null,
+      intervalMins,
+      userAgent: userAgent?.trim() || null,
+    },
   )
 
 export const setProfileEnabled = (

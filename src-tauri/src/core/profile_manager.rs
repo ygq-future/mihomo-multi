@@ -9,8 +9,85 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-pub const DEFAULT_USER_AGENT: &str = crate::constants::APP_USER_AGENT;
 const REQUEST_TIMEOUT_SECS: u64 = 25;
+
+/// Extracts a clean numeric semver token (`MAJOR.MINOR` or `MAJOR.MINOR.PATCH`)
+/// from raw Mihomo `-v` output (e.g. `"Mihomo Meta v1.19.23 windows amd64..."` -> `"1.19.23"`).
+fn extract_mihomo_semver(raw: &str) -> Option<String> {
+    for token in raw.split_whitespace() {
+        let stripped = token.trim_start_matches(['v', 'V']);
+        let parts: Vec<&str> = stripped.split('.').collect();
+        if (2..=3).contains(&parts.len())
+            && parts
+                .iter()
+                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        {
+            return Some(stripped.to_string());
+        }
+    }
+    None
+}
+
+/// Builds the default Mihomo subscription User-Agent (`clash.meta/v<kernel_version>`).
+/// Falls back to `FALLBACK_MIHOMO_VERSION` when the local core version is missing or non-numeric (e.g. alpha builds).
+pub fn build_default_subscription_user_agent(kernel_version: Option<&str>) -> String {
+    let ver = kernel_version
+        .and_then(extract_mihomo_semver)
+        .unwrap_or_else(|| crate::constants::FALLBACK_MIHOMO_VERSION.to_string());
+    format!("clash.meta/v{ver}")
+}
+
+fn parse_subscription_user_agent_header(raw: &str) -> AppResult<Option<(String, reqwest::header::HeaderValue)>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let is_visible_ascii = trimmed.bytes().all(|b| b == b' ' || b.is_ascii_graphic());
+    if !is_visible_ascii {
+        return Err(AppError::InvalidConfig(
+            crate::tr!(
+                "User-Agent 包含无效的 HTTP 请求头字符（仅允许可见 ASCII 字符且不能换行）",
+                "User-Agent contains invalid HTTP header characters (visible ASCII only, no line breaks)"
+            )
+            .to_string(),
+        ));
+    }
+    let header = reqwest::header::HeaderValue::from_str(trimmed).map_err(|_| {
+        AppError::InvalidConfig(
+            crate::tr!(
+                "User-Agent 包含无效的 HTTP 请求头字符（仅允许可见 ASCII 字符且不能换行）",
+                "User-Agent contains invalid HTTP header characters (visible ASCII only, no line breaks)"
+            )
+            .to_string(),
+        )
+    })?;
+    Ok(Some((trimmed.to_string(), header)))
+}
+
+/// Normalizes and validates an optional custom subscription User-Agent value.
+/// Empty or whitespace-only inputs resolve to `Ok(None)` (meaning inherit/default).
+pub fn validate_subscription_user_agent(raw: Option<&str>) -> AppResult<Option<String>> {
+    match raw {
+        Some(value) => Ok(parse_subscription_user_agent_header(value)?.map(|(ua, _)| ua)),
+        None => Ok(None),
+    }
+}
+
+/// Resolves the effective subscription User-Agent with strict precedence:
+/// per-profile override > global config override > dynamic `clash.meta/v<kernel_version>`.
+pub fn resolve_subscription_user_agent(
+    profile_user_agent: Option<&str>,
+    global_user_agent: Option<&str>,
+    kernel_version: Option<&str>,
+) -> String {
+    if let Some(ua) = profile_user_agent.map(str::trim).filter(|s| !s.is_empty()) {
+        return ua.to_string();
+    }
+    if let Some(ua) = global_user_agent.map(str::trim).filter(|s| !s.is_empty()) {
+        return ua.to_string();
+    }
+    build_default_subscription_user_agent(kernel_version)
+}
 
 /// Helper to get the current Unix timestamp in seconds
 fn current_unix_timestamp() -> u64 {
@@ -445,6 +522,14 @@ pub struct ProfileManager {
 }
 
 impl ProfileManager {
+    fn build_http_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_default()
+    }
+
     pub fn new(app_dir: PathBuf) -> Self {
         let profiles_dir = app_dir.join("profiles");
         let metadata_path = app_dir.join("profiles.json");
@@ -457,12 +542,7 @@ impl ProfileManager {
             );
         }
 
-        let http_client = reqwest::Client::builder()
-            .user_agent(DEFAULT_USER_AGENT)
-            .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .unwrap_or_default();
+        let http_client = Self::build_http_client();
 
         let mut initial_profiles = Self::load_metadata(&metadata_path);
         let mut index_map = HashMap::new();
@@ -516,12 +596,7 @@ impl ProfileManager {
 
     /// Creates an entirely in-memory ProfileManager without disk persistence, ideal for testing.
     pub fn new_in_memory() -> Self {
-        let http_client = reqwest::Client::builder()
-            .user_agent(DEFAULT_USER_AGENT)
-            .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .unwrap_or_default();
+        let http_client = Self::build_http_client();
 
         Self {
             profiles: Arc::new(RwLock::new(Vec::new())),
@@ -673,9 +748,39 @@ impl ProfileManager {
         Ok(())
     }
 
-    pub async fn fetch_remote_yaml_with_info(&self, url: &str) -> AppResult<(String, Option<SubscriptionInfo>)> {
-        info!("Fetching remote subscription from: {}", url);
-        let resp = self.http_client.get(url).send().await.map_err(AppError::Network)?;
+    pub async fn fetch_remote_yaml_with_info(
+        &self,
+        url: &str,
+        user_agent: &str,
+    ) -> AppResult<(String, Option<SubscriptionInfo>)> {
+        let (validated_ua, ua_header) = match parse_subscription_user_agent_header(user_agent)? {
+            Some(pair) => pair,
+            None => {
+                let fallback = build_default_subscription_user_agent(None);
+                let header = reqwest::header::HeaderValue::from_str(&fallback).map_err(|_| {
+                    AppError::InvalidConfig(
+                        crate::tr!(
+                            "User-Agent 包含无效的 HTTP 请求头字符",
+                            "User-Agent contains invalid HTTP header characters"
+                        )
+                        .to_string(),
+                    )
+                })?;
+                (fallback, header)
+            }
+        };
+
+        info!(
+            "Fetching remote subscription from: {} (User-Agent: {})",
+            url, validated_ua
+        );
+        let resp = self
+            .http_client
+            .get(url)
+            .header(reqwest::header::USER_AGENT, ua_header)
+            .send()
+            .await
+            .map_err(AppError::Network)?;
 
         if !resp.status().is_success() {
             return Err(AppError::InvalidConfig(format!(
@@ -732,6 +837,7 @@ impl ProfileManager {
             last_updated_at: current_unix_timestamp(),
             node_count,
             subscription_info,
+            user_agent: None,
             enabled: true,
         };
 
@@ -757,6 +863,8 @@ impl ProfileManager {
         name: String,
         url: String,
         auto_update_interval_mins: u32,
+        user_agent: Option<&str>,
+        fallback_user_agent: &str,
     ) -> AppResult<ProfileItem> {
         let trimmed_name = name.trim().to_string();
         let trimmed_url = url.trim().to_string();
@@ -772,7 +880,10 @@ impl ProfileManager {
             ));
         }
 
-        let (yaml_content, header_info) = self.fetch_remote_yaml_with_info(&trimmed_url).await?;
+        let validated_user_agent = validate_subscription_user_agent(user_agent)?;
+        let effective_ua = validated_user_agent.as_deref().unwrap_or(fallback_user_agent);
+
+        let (yaml_content, header_info) = self.fetch_remote_yaml_with_info(&trimmed_url, effective_ua).await?;
         let id = Uuid::new_v4().to_string();
         let entry = Self::index_yaml_content(&id, &trimmed_name, &yaml_content)?;
         let node_count = entry.nodes.len();
@@ -796,6 +907,7 @@ impl ProfileManager {
             last_updated_at: current_unix_timestamp(),
             node_count,
             subscription_info,
+            user_agent: validated_user_agent,
             enabled: true,
         };
         {
@@ -855,6 +967,7 @@ impl ProfileManager {
             last_updated_at: current_unix_timestamp(),
             node_count,
             subscription_info,
+            user_agent: None,
             enabled: true,
         };
 
@@ -934,7 +1047,7 @@ impl ProfileManager {
         Ok(updated_item)
     }
 
-    pub async fn update_profile(&self, id: &str) -> AppResult<ProfileItem> {
+    pub async fn update_profile(&self, id: &str, fallback_user_agent: &str) -> AppResult<ProfileItem> {
         let existing = self.get_profile_by_id(id).ok_or_else(|| {
             AppError::ProfileNotFound(crate::tr!(
                 format!("未找到 ID 为 '{}' 的订阅", id),
@@ -947,7 +1060,13 @@ impl ProfileManager {
                 let url = existing.url.as_deref().ok_or_else(|| {
                     AppError::InvalidConfig(crate::tr!("远程订阅缺少 URL", "Remote profile is missing URL").to_string())
                 })?;
-                self.fetch_remote_yaml_with_info(url).await?
+                let effective_ua = existing
+                    .user_agent
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(fallback_user_agent);
+                self.fetch_remote_yaml_with_info(url, effective_ua).await?
             }
             ProfileType::Local => {
                 let path = PathBuf::from(&existing.file_path);
@@ -971,6 +1090,7 @@ impl ProfileManager {
         name: String,
         url: Option<String>,
         auto_update_interval_mins: u32,
+        user_agent: Option<&str>,
     ) -> AppResult<ProfileItem> {
         let trimmed_name = name.trim().to_string();
         if trimmed_name.is_empty() {
@@ -978,6 +1098,8 @@ impl ProfileManager {
                 crate::tr!("订阅名称不能为空", "Profile name cannot be empty").to_string(),
             ));
         }
+
+        let validated_user_agent = validate_subscription_user_agent(user_agent)?;
 
         let (updated_item, name_changed) = {
             let mut guard = self.profiles.write();
@@ -997,6 +1119,11 @@ impl ProfileManager {
                 }
             }
             item.auto_update_interval_mins = auto_update_interval_mins;
+            item.user_agent = if item.profile_type == ProfileType::Remote {
+                validated_user_agent
+            } else {
+                None
+            };
             (item.clone(), name_changed)
         };
 
@@ -1319,7 +1446,7 @@ rules:
 
         // 6. Test edit profile
         let edited = manager2
-            .edit_profile(&profile.id, "Renamed Local Profile".to_string(), None, 360)
+            .edit_profile(&profile.id, "Renamed Local Profile".to_string(), None, 360, None)
             .expect("Edit profile failed");
         assert_eq!(edited.name, "Renamed Local Profile");
         assert_eq!(edited.auto_update_interval_mins, 360);
@@ -1369,7 +1496,7 @@ rules:
 
         // Edit profile name updates runtime names in memory
         manager
-            .edit_profile(&profile.id, "RenamedMemory".to_string(), None, 0)
+            .edit_profile(&profile.id, "RenamedMemory".to_string(), None, 0, None)
             .expect("Edit profile failed");
         let updated_nodes = manager
             .get_profile_nodes(&profile.id)
@@ -1426,7 +1553,7 @@ proxies:
         assert_eq!(raw[1]["dialer-proxy"].as_str(), Some("DIRECT"));
         assert_eq!(raw[2]["dialer-proxy"].as_str(), Some("[Airport B] Relay"));
         manager
-            .edit_profile(&profile.id, "Renamed".to_string(), None, 0)
+            .edit_profile(&profile.id, "Renamed".to_string(), None, 0, None)
             .expect("rename profile");
         let renamed = manager.get_raw_proxies_for_all_profiles();
         assert_eq!(renamed[0]["dialer-proxy"].as_str(), Some("[Renamed] Relay"));
@@ -1610,5 +1737,154 @@ proxies:
 
         manager.set_profile_enabled(&prof_a.id, true).expect("re-enable SubA");
         assert_eq!(manager.get_raw_proxies_for_all_profiles().len(), 8);
+    }
+
+    #[test]
+    fn builds_default_subscription_user_agent_from_kernel_version() {
+        assert_eq!(
+            build_default_subscription_user_agent(Some(
+                "Mihomo Meta v1.19.25 windows amd64 with go1.24.0 Tue Mar 11 00:00:00 UTC 2025"
+            )),
+            "clash.meta/v1.19.25"
+        );
+        assert_eq!(
+            build_default_subscription_user_agent(Some("Mihomo (simulated) v1.19.0")),
+            "clash.meta/v1.19.0"
+        );
+        assert_eq!(build_default_subscription_user_agent(Some("1.20")), "clash.meta/v1.20");
+        assert_eq!(
+            build_default_subscription_user_agent(Some("Mihomo Meta alpha-deadbeef windows amd64")),
+            format!("clash.meta/v{}", crate::constants::FALLBACK_MIHOMO_VERSION)
+        );
+        assert_eq!(
+            build_default_subscription_user_agent(Some("Unknown")),
+            format!("clash.meta/v{}", crate::constants::FALLBACK_MIHOMO_VERSION)
+        );
+        assert_eq!(
+            build_default_subscription_user_agent(None),
+            format!("clash.meta/v{}", crate::constants::FALLBACK_MIHOMO_VERSION)
+        );
+    }
+
+    #[test]
+    fn resolves_subscription_user_agent_with_profile_over_global_over_default() {
+        assert_eq!(
+            resolve_subscription_user_agent(
+                Some("clash-verge/v2.4.2"),
+                Some("FlClash/v0.9.7"),
+                Some("Mihomo Meta v1.19.25")
+            ),
+            "clash-verge/v2.4.2"
+        );
+        assert_eq!(
+            resolve_subscription_user_agent(Some("   "), Some("  FlClash/v0.9.7  "), Some("Mihomo Meta v1.19.25")),
+            "FlClash/v0.9.7"
+        );
+        assert_eq!(
+            resolve_subscription_user_agent(None, Some(""), Some("Mihomo Meta v1.19.25")),
+            "clash.meta/v1.19.25"
+        );
+        assert_eq!(
+            resolve_subscription_user_agent(None, None, None),
+            format!("clash.meta/v{}", crate::constants::FALLBACK_MIHOMO_VERSION)
+        );
+    }
+
+    #[test]
+    fn validates_subscription_user_agent_header_values() {
+        assert_eq!(
+            validate_subscription_user_agent(Some("  clash-verge/v2.4.2  ")).expect("valid ua"),
+            Some("clash-verge/v2.4.2".to_string())
+        );
+        assert_eq!(
+            validate_subscription_user_agent(Some("   ")).expect("blank clears"),
+            None
+        );
+        assert_eq!(validate_subscription_user_agent(None).expect("none stays none"), None);
+        assert!(validate_subscription_user_agent(Some("bad\r\nheader")).is_err());
+        assert!(validate_subscription_user_agent(Some("中文-ua")).is_err());
+    }
+
+    #[tokio::test]
+    async fn remote_profile_fetch_sends_effective_user_agent_and_honors_override_lifecycle() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback");
+        let port = listener.local_addr().expect("local addr").port();
+        let captured_uas = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let captured_clone = captured_uas.clone();
+
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let ua = req
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("user-agent").then(|| v.trim().to_string())
+                    })
+                    .unwrap_or_default();
+                captured_clone.lock().push(ua);
+
+                let body = SAMPLE_CLASH_YAML;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/yaml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let manager = ProfileManager::new_in_memory();
+        let url = format!("http://127.0.0.1:{port}/sub.yaml");
+
+        // 1. Add with per-profile override: per-profile UA wins over fallback/global UA.
+        let added = manager
+            .add_remote_profile(
+                "Airport".to_string(),
+                url.clone(),
+                60,
+                Some("clash-verge/v2.4.2"),
+                "clash.meta/v1.19.25",
+            )
+            .await
+            .expect("add remote profile");
+        assert_eq!(added.user_agent.as_deref(), Some("clash-verge/v2.4.2"));
+
+        // 2. Refresh while per-profile override is active: still uses per-profile UA over a different global UA.
+        manager
+            .update_profile(&added.id, "FlClash/v0.9.7")
+            .await
+            .expect("refresh with per-profile ua");
+
+        // 3. Clear per-profile override via edit_profile, then refresh: falls back to global/default UA.
+        let cleared = manager
+            .edit_profile(&added.id, "Airport".to_string(), Some(url), 60, None)
+            .expect("clear profile ua");
+        assert!(cleared.user_agent.is_none());
+
+        manager
+            .update_profile(&added.id, "clash.meta/v1.19.25")
+            .await
+            .expect("refresh after clearing override");
+
+        server.await.expect("server task finished");
+
+        let recorded = captured_uas.lock().clone();
+        assert_eq!(
+            recorded,
+            vec![
+                "clash-verge/v2.4.2".to_string(),
+                "clash-verge/v2.4.2".to_string(),
+                "clash.meta/v1.19.25".to_string(),
+            ]
+        );
     }
 }

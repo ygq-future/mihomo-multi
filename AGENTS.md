@@ -35,7 +35,7 @@ XERJ prefix: "mhm"
    * 业务层使用 `thiserror` 定义结构化错误类型，顶层 Tauri Command 统一返回 `Result<T, String>` 或自定义 `AppError`。
 3. **网络与 I/O**：
    * 异步操作基于 `tokio` 运行时。
-   * 远程订阅下载使用 `reqwest`，必须携带标准 User-Agent（如 `mihomo-multi/0.1.0 (clash.meta)`），并设置合理的连接与读取超时（15s ~ 30s）。
+   * 远程订阅下载使用 `reqwest`，默认动态携带 `clash.meta/v<内核版本>`（支持全局与单订阅 User-Agent 覆写），并设置合理的连接与读取超时（15s ~ 30s）。
 4. **端口安全检查**：
    * 在保存或启用端口映射前，必须调用 `std::net::TcpListener::bind(("127.0.0.1", port))` 进行前置冲突探测，若被占用需返回友好错误提示。
 

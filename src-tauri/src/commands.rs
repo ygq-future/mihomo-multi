@@ -119,6 +119,10 @@ pub async fn save_config(app: AppHandle, mut config: AppConfig, state: State<'_,
         .collect();
     validate_residential_proxies(&config.residential_proxies)?;
 
+    config.subscription_user_agent =
+        crate::core::profile_manager::validate_subscription_user_agent(config.subscription_user_agent.as_deref())
+            .map_err(|err| err.to_string())?;
+
     let mappings = state.port_router.get_port_mappings();
     validate_residential_proxy_removal(&old_config.residential_proxies, &config.residential_proxies, &mappings)?;
 
@@ -1313,11 +1317,13 @@ pub async fn add_remote_profile(
     name: String,
     url: String,
     interval_mins: u32,
+    user_agent: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ProfileItem, String> {
+    let fallback_ua = state.resolve_subscription_user_agent(None);
     let item = state
         .profile_manager
-        .add_remote_profile(name, url, interval_mins)
+        .add_remote_profile(name, url, interval_mins, user_agent.as_deref(), &fallback_ua)
         .await
         .map_err(|err| err.to_string())?;
     let _ = state.sync_runtime_config().await;
@@ -1340,9 +1346,10 @@ pub async fn add_local_profile(
 
 #[tauri::command]
 pub async fn update_profile(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<ProfileItem, String> {
+    let fallback_ua = state.resolve_subscription_user_agent(None);
     let item = state
         .profile_manager
-        .update_profile(&id)
+        .update_profile(&id, &fallback_ua)
         .await
         .map_err(|err| err.to_string())?;
     let _ = state.sync_runtime_config().await;
@@ -1366,11 +1373,12 @@ pub async fn edit_profile(
     name: String,
     url: Option<String>,
     interval_mins: u32,
+    user_agent: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ProfileItem, String> {
     let item = state
         .profile_manager
-        .edit_profile(&id, name, url, interval_mins)
+        .edit_profile(&id, name, url, interval_mins, user_agent.as_deref())
         .map_err(|err| err.to_string())?;
     let _ = state.sync_runtime_config().await;
     Ok(item)

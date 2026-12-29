@@ -3,24 +3,33 @@ import type React from 'react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from '../../i18n'
 import type { ProfileItem } from '../../types'
-import { Button, Input, Modal, Select } from '../common'
+import {
+  Button,
+  Input,
+  Modal,
+  Select,
+  SubscriptionUserAgentInput,
+} from '../common'
 import { PROFILE_INTERVAL_OPTIONS } from '../../constants/profile'
 
 interface EditProfileModalProps {
   profile: ProfileItem | null
   isOpen: boolean
+  effectiveGlobalUa: string
   onClose: () => void
   onSubmit: (
     id: string,
     name: string,
     url: string | undefined,
     intervalMins: number,
+    userAgent: string | null,
   ) => Promise<void>
 }
 
 export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   profile,
   isOpen,
+  effectiveGlobalUa,
   onClose,
   onSubmit,
 }) => {
@@ -28,6 +37,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [intervalMins, setIntervalMins] = useState<number>(0)
+  const [userAgent, setUserAgent] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -36,6 +46,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
       setName(profile.name)
       setUrl(profile.url || '')
       setIntervalMins(profile.autoUpdateIntervalMins)
+      setUserAgent(profile.userAgent ?? '')
       setError(null)
     }
   }, [profile])
@@ -81,6 +92,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
         name.trim(),
         isRemote ? url.trim() : undefined,
         Number(intervalMins),
+        isRemote ? userAgent.trim() || null : null,
       )
       onClose()
     } catch (err) {
@@ -172,6 +184,20 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
             disabled={loading}
           />
         </div>
+
+        {isRemote && (
+          <SubscriptionUserAgentInput
+            id="edit-profile-user-agent"
+            label={t('profileMain.userAgentLabel')}
+            value={userAgent}
+            onChange={setUserAgent}
+            placeholder={t('profileMain.userAgentFollowGlobalPlaceholder', {
+              ua: effectiveGlobalUa,
+            })}
+            defaultActionLabel={t('profileMain.userAgentFollowGlobal')}
+            disabled={loading}
+          />
+        )}
       </form>
     </Modal>
   )

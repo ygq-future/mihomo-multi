@@ -27,6 +27,7 @@ import {
   formatTrafficBytes,
   getSubscriptionStats,
 } from '../../utils/subscription'
+import { resolveEffectiveGlobalUserAgent } from '../../constants/profile'
 import { Button, Modal, Switch, toast } from '../common'
 import { AddLocalModal } from '../profiles/AddLocalModal'
 import { AddRemoteModal } from '../profiles/AddRemoteModal'
@@ -39,6 +40,7 @@ export const ProfileListView: React.FC = () => {
   const {
     profiles,
     config,
+    coreStatus,
     fetchProfiles,
     addRemoteProfile,
     addLocalProfile,
@@ -53,6 +55,7 @@ export const ProfileListView: React.FC = () => {
     useShallow((s) => ({
       profiles: s.profiles,
       config: s.config,
+      coreStatus: s.coreStatus,
       fetchProfiles: s.fetchProfiles,
       addRemoteProfile: s.addRemoteProfile,
       addLocalProfile: s.addLocalProfile,
@@ -84,12 +87,18 @@ export const ProfileListView: React.FC = () => {
     fetchProfiles()
   }, [fetchProfiles])
 
+  const effectiveGlobalUa = resolveEffectiveGlobalUserAgent(
+    config?.subscriptionUserAgent,
+    coreStatus?.version,
+  )
+
   const handleAddRemote = async (
     name: string,
     url: string,
     intervalMins: number,
+    userAgent: string | null,
   ) => {
-    await addRemoteProfile(name, url, intervalMins)
+    await addRemoteProfile(name, url, intervalMins, userAgent)
     toast.success(t('profileMain.toastRemoteAdded', { name }))
   }
 
@@ -103,8 +112,9 @@ export const ProfileListView: React.FC = () => {
     name: string,
     url: string | undefined,
     intervalMins: number,
+    userAgent: string | null,
   ) => {
-    await editProfile(id, name, url, intervalMins)
+    await editProfile(id, name, url, intervalMins, userAgent)
     toast.success(t('profileMain.toastUpdated', { name }))
   }
 
@@ -570,17 +580,27 @@ export const ProfileListView: React.FC = () => {
                       </div>
                     )}
                     {/* Metadata Row */}
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-0.5">
-                      <div className="flex items-center gap-1">
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground pt-0.5">
+                      <div className="flex items-center gap-1 shrink-0">
                         <Clock className="w-2.5 h-2.5" />
                         <span>{formatTimestamp(profile.lastUpdatedAt)}</span>
                       </div>
 
-                      <div className="flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-primary/60" />
-                        <span>
-                          {formatInterval(profile.autoUpdateIntervalMins)}
-                        </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {profile.type === 'remote' && profile.userAgent && (
+                          <span
+                            title={`User-Agent: ${profile.userAgent}`}
+                            className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-mono text-[9px] truncate max-w-[130px]"
+                          >
+                            {profile.userAgent}
+                          </span>
+                        )}
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-primary/60" />
+                          <span>
+                            {formatInterval(profile.autoUpdateIntervalMins)}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -655,6 +675,7 @@ export const ProfileListView: React.FC = () => {
       {/* Modals */}
       <AddRemoteModal
         isOpen={isRemoteModalOpen}
+        effectiveGlobalUa={effectiveGlobalUa}
         onClose={() => setIsRemoteModalOpen(false)}
         onSubmit={handleAddRemote}
       />
@@ -668,6 +689,7 @@ export const ProfileListView: React.FC = () => {
       <EditProfileModal
         profile={editingProfile}
         isOpen={Boolean(editingProfile)}
+        effectiveGlobalUa={effectiveGlobalUa}
         onClose={() => setEditingProfile(null)}
         onSubmit={handleEditProfile}
       />

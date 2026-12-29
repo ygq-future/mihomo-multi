@@ -867,8 +867,11 @@ export const enUS: Record<TranslationKey, string> = {
   'profileMain.profileNamePlaceholder': 'e.g. Primary provider nodes',
   'profileMain.urlLabel': 'Subscription URL',
   'profileMain.urlHelper':
-    'Requests automatically carry a standard Clash User-Agent for compatibility',
+    'Defaults dynamically to clash.meta/v<kernel-version>; override per profile if needed',
   'profileMain.autoUpdateInterval': 'Auto update interval',
+  'profileMain.userAgentLabel': 'Subscription User-Agent (optional override)',
+  'profileMain.userAgentFollowGlobal': 'Follow global',
+  'profileMain.userAgentFollowGlobalPlaceholder': 'Follow global ({ua})',
   'profileMain.saveChanges': 'Save changes',
   'profileMain.localFilePath': 'Local config file path',
   'profileMain.toastRemoteAdded':
@@ -1210,6 +1213,12 @@ export const enUS: Record<TranslationKey, string> = {
   'settingsPage.core.lazyLabel': 'Lazy Health Check',
   'settingsPage.core.lazyDesc':
     'Applies only to ports with a fallback node. When off, the core probes continuously; when on, checks run only while traffic passes through the port.',
+  'settingsPage.core.subscriptionTitle': 'Subscription Fetching',
+  'settingsPage.core.subscriptionUaLabel': 'Global Subscription User-Agent',
+  'settingsPage.core.subscriptionUaDesc':
+    'Leave blank to use clash.meta/v<kernel-version> automatically for full Mihomo protocol support; can be overridden per profile',
+  'settingsPage.core.subscriptionUaAuto': 'Auto (Kernel)',
+  'settingsPage.core.subscriptionUaPlaceholder': 'Auto ({ua})',
 
   'settingsPage.proxy.title': 'System Proxy',
   'settingsPage.proxy.desc':
@@ -1463,6 +1472,10 @@ export const enUS: Record<TranslationKey, string> = {
   'settingsPage.toast.lanDisabled': 'Restored to localhost-only listening',
   'settingsPage.toast.testUrlUpdated':
     'Health-check and latency-test URL updated',
+  'settingsPage.toast.subscriptionUaUpdated':
+    'Global subscription User-Agent updated to {ua}',
+  'settingsPage.toast.subscriptionUaReset':
+    'Restored automatic subscription User-Agent ({ua})',
   'settingsPage.toast.timeoutRange':
     'Timeout must be an integer between {min} and {max} ms',
   'settingsPage.toast.timeoutUpdated':

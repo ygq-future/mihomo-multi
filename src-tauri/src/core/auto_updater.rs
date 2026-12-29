@@ -139,7 +139,12 @@ impl AutoUpdater {
                 );
 
                 let prev_count = profile.node_count;
-                match app_state.profile_manager.update_profile(&profile.id).await {
+                let fallback_ua = app_state.resolve_subscription_user_agent(None);
+                match app_state
+                    .profile_manager
+                    .update_profile(&profile.id, &fallback_ua)
+                    .await
+                {
                     Ok(updated_profile) => {
                         let new_count = updated_profile.node_count;
 
@@ -296,6 +301,7 @@ mod tests {
             last_updated_at: 0,
             node_count: 1,
             subscription_info: None,
+            user_agent: None,
             enabled: true,
         };
 

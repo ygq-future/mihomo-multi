@@ -21,6 +21,7 @@ export interface ProfileSlice {
     name: string,
     url: string,
     intervalMins: number,
+    userAgent?: string | null,
   ) => Promise<ProfileItem>
   addLocalProfile: (name: string, filePath: string) => Promise<ProfileItem>
   updateProfile: (id: string) => Promise<ProfileItem>
@@ -29,6 +30,7 @@ export interface ProfileSlice {
     name: string,
     url: string | undefined,
     intervalMins: number,
+    userAgent?: string | null,
   ) => Promise<ProfileItem>
   setProfileEnabled: (id: string, enabled: boolean) => Promise<ProfileItem>
   deleteProfile: (id: string) => Promise<void>
@@ -87,10 +89,15 @@ export const createProfileSlice: StateCreator<
     }
   },
 
-  addRemoteProfile: async (name, url, intervalMins) => {
+  addRemoteProfile: async (name, url, intervalMins, userAgent) => {
     set({ profileLoading: true })
     try {
-      const item = await api.addRemoteProfile(name, url, intervalMins)
+      const item = await api.addRemoteProfile(
+        name,
+        url,
+        intervalMins,
+        userAgent,
+      )
       set((state) => ({
         profiles: [...state.profiles, item],
         profileLoading: false,
@@ -147,10 +154,16 @@ export const createProfileSlice: StateCreator<
     }
   },
 
-  editProfile: async (id, name, url, intervalMins) => {
+  editProfile: async (id, name, url, intervalMins, userAgent) => {
     set({ profileLoading: true })
     try {
-      const updated = await api.editProfile(id, name, url, intervalMins)
+      const updated = await api.editProfile(
+        id,
+        name,
+        url,
+        intervalMins,
+        userAgent,
+      )
       set((state) => {
         const cachedNodes = state.profileNodes[id]
         return {

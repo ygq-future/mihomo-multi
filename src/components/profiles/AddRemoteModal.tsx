@@ -2,17 +2,30 @@ import { AlertCircle, Globe } from 'lucide-react'
 import type React from 'react'
 import { useState } from 'react'
 import { useTranslation } from '../../i18n'
-import { Button, Input, Modal, Select } from '../common'
+import {
+  Button,
+  Input,
+  Modal,
+  Select,
+  SubscriptionUserAgentInput,
+} from '../common'
 import { PROFILE_INTERVAL_OPTIONS } from '../../constants/profile'
 
 interface AddRemoteModalProps {
   isOpen: boolean
+  effectiveGlobalUa: string
   onClose: () => void
-  onSubmit: (name: string, url: string, intervalMins: number) => Promise<void>
+  onSubmit: (
+    name: string,
+    url: string,
+    intervalMins: number,
+    userAgent: string | null,
+  ) => Promise<void>
 }
 
 export const AddRemoteModal: React.FC<AddRemoteModalProps> = ({
   isOpen,
+  effectiveGlobalUa,
   onClose,
   onSubmit,
 }) => {
@@ -20,6 +33,7 @@ export const AddRemoteModal: React.FC<AddRemoteModalProps> = ({
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [intervalMins, setIntervalMins] = useState<number>(0)
+  const [userAgent, setUserAgent] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -54,10 +68,16 @@ export const AddRemoteModal: React.FC<AddRemoteModalProps> = ({
     setLoading(true)
     setError(null)
     try {
-      await onSubmit(name.trim(), url.trim(), Number(intervalMins))
+      await onSubmit(
+        name.trim(),
+        url.trim(),
+        Number(intervalMins),
+        userAgent.trim() || null,
+      )
       setName('')
       setUrl('')
       setIntervalMins(0)
+      setUserAgent('')
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -135,6 +155,18 @@ export const AddRemoteModal: React.FC<AddRemoteModalProps> = ({
             disabled={loading}
           />
         </div>
+
+        <SubscriptionUserAgentInput
+          id="remote-user-agent"
+          label={t('profileMain.userAgentLabel')}
+          value={userAgent}
+          onChange={setUserAgent}
+          placeholder={t('profileMain.userAgentFollowGlobalPlaceholder', {
+            ua: effectiveGlobalUa,
+          })}
+          defaultActionLabel={t('profileMain.userAgentFollowGlobal')}
+          disabled={loading}
+        />
       </form>
     </Modal>
   )

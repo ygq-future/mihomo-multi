@@ -732,6 +732,7 @@ mod tests {
             last_updated_at: 0,
             node_count: 3,
             subscription_info: None,
+            user_agent: None,
             enabled: true,
         }
     }

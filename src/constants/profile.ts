@@ -1,3 +1,47 @@
+export const FALLBACK_MIHOMO_VERSION = '1.19.23'
+
+export const SUBSCRIPTION_UA_PRESETS = [
+  'clash-verge/v2.4.2',
+  'FlClash/v0.9.7',
+] as const
+
+function extractMihomoSemver(raw: string): string | null {
+  for (const token of raw.split(/\s+/)) {
+    const stripped = token.replace(/^[vV]+/, '')
+    const parts = stripped.split('.')
+    if (
+      parts.length >= 2 &&
+      parts.length <= 3 &&
+      parts.every((part) => /^\d+$/.test(part))
+    ) {
+      return stripped
+    }
+  }
+  return null
+}
+
+/**
+ * Mirrors backend `build_default_subscription_user_agent`:
+ * `clash.meta/v<kernel_version>`, falling back to `FALLBACK_MIHOMO_VERSION`.
+ */
+export function buildDefaultSubscriptionUserAgent(
+  kernelVersion?: string | null,
+): string {
+  const ver =
+    (kernelVersion ? extractMihomoSemver(kernelVersion) : null) ??
+    FALLBACK_MIHOMO_VERSION
+  return `clash.meta/v${ver}`
+}
+
+export function resolveEffectiveGlobalUserAgent(
+  globalUserAgent?: string | null,
+  kernelVersion?: string | null,
+): string {
+  const trimmed = globalUserAgent?.trim()
+  if (trimmed) return trimmed
+  return buildDefaultSubscriptionUserAgent(kernelVersion)
+}
+
 export interface IntervalOption {
   value: number
   label: string

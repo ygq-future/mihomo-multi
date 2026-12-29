@@ -797,8 +797,12 @@ export const zhCN = {
   'profileMain.profileNameLabel': '订阅名称',
   'profileMain.profileNamePlaceholder': '例如：机场主力节点',
   'profileMain.urlLabel': '订阅链接 URL',
-  'profileMain.urlHelper': '请求将自动携带标准 Clash User-Agent 进行兼容拉取',
+  'profileMain.urlHelper':
+    '默认动态携带 clash.meta/v<内核版本> 拉取，可按需覆盖',
   'profileMain.autoUpdateInterval': '自动更新周期',
+  'profileMain.userAgentLabel': '订阅 User-Agent（可选覆写）',
+  'profileMain.userAgentFollowGlobal': '跟随全局',
+  'profileMain.userAgentFollowGlobalPlaceholder': '跟随全局 ({ua})',
   'profileMain.saveChanges': '保存修改',
   'profileMain.localFilePath': '本地配置文件路径',
   'profileMain.toastRemoteAdded': '远程订阅「{name}」已成功添加并解析',
@@ -1116,6 +1120,12 @@ export const zhCN = {
   'settingsPage.core.lazyLabel': '惰性健康检查',
   'settingsPage.core.lazyDesc':
     '仅对已配置备用节点 (Fallback) 的端口生效。关闭时内核持续主动测活；开启后仅在该端口有流量经过时发起检测',
+  'settingsPage.core.subscriptionTitle': '订阅拉取设置',
+  'settingsPage.core.subscriptionUaLabel': '全局订阅 User-Agent',
+  'settingsPage.core.subscriptionUaDesc':
+    '留空自动使用 clash.meta/v<内核版本> 以完整获取 Mihomo 新协议节点；可在单个订阅中单独覆写',
+  'settingsPage.core.subscriptionUaAuto': '自动 (内核版本)',
+  'settingsPage.core.subscriptionUaPlaceholder': '自动 ({ua})',
 
   'settingsPage.proxy.title': '系统代理设置',
   'settingsPage.proxy.desc':
@@ -1336,6 +1346,9 @@ export const zhCN = {
   'settingsPage.toast.lanEnabled': '已开启局域网连接',
   'settingsPage.toast.lanDisabled': '已恢复为仅监听本机回环',
   'settingsPage.toast.testUrlUpdated': '测活与测速目标地址已更新',
+  'settingsPage.toast.subscriptionUaUpdated':
+    '全局订阅 User-Agent 已更新为 {ua}',
+  'settingsPage.toast.subscriptionUaReset': '已恢复自动订阅 User-Agent ({ua})',
   'settingsPage.toast.timeoutRange':
     '超时时间必须为整数且在 {min} ~ {max} ms 范围内',
   'settingsPage.toast.timeoutUpdated': '测速与故障判定超时已更新为 {ms} ms',

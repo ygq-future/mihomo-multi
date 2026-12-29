@@ -692,8 +692,9 @@ async fn handle_update_subs(req: &HttpRequest, state: &AppState) -> HttpResponse
 
     let mut updated = Vec::new();
     let mut errors = Vec::new();
+    let fallback_ua = state.resolve_subscription_user_agent(None);
     for profile in targets {
-        match state.profile_manager.update_profile(&profile.id).await {
+        match state.profile_manager.update_profile(&profile.id, &fallback_ua).await {
             Ok(item) => updated.push(item),
             Err(err) => errors.push(serde_json::json!({
                 "id": profile.id,

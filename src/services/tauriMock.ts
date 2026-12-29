@@ -418,10 +418,12 @@ export const mockApi = {
     name: string,
     url: string,
     intervalMins: number,
+    userAgent?: string | null,
   ): ProfileItem =>
     makeMockProfile('mock-remote-1', name, {
       url,
       autoUpdateIntervalMins: intervalMins,
+      userAgent: userAgent?.trim() || null,
     }),
 
   addLocalProfile: (name: string, filePath: string): ProfileItem =>
@@ -439,11 +441,13 @@ export const mockApi = {
     name: string,
     url: string | undefined,
     intervalMins: number,
+    userAgent?: string | null,
   ): ProfileItem =>
     makeMockProfile(id, name, {
       type: url ? 'remote' : 'local',
       url,
       autoUpdateIntervalMins: intervalMins,
+      userAgent: url ? userAgent?.trim() || null : null,
     }),
 
   setProfileEnabled: (id: string, enabled: boolean): ProfileItem =>

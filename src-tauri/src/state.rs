@@ -202,6 +202,18 @@ impl AppState {
         }
     }
 
+    /// Resolves the effective User-Agent for remote subscription fetches:
+    /// per-profile override > global config override > dynamic `clash.meta/v<kernel_version>`.
+    pub fn resolve_subscription_user_agent(&self, profile_user_agent: Option<&str>) -> String {
+        let global_ua = self.config.read().subscription_user_agent.clone();
+        let kernel_version = self.engine.get_status().version;
+        crate::core::profile_manager::resolve_subscription_user_agent(
+            profile_user_agent,
+            global_ua.as_deref(),
+            kernel_version.as_deref(),
+        )
+    }
+
     fn resolve_runtime_node_name(
         profile_manager: &ProfileManager,
         profile_id: &str,

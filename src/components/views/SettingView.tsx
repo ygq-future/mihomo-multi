@@ -70,9 +70,11 @@ import {
   Segmented,
   Select,
   Slider,
+  SubscriptionUserAgentInput,
   Switch,
   toast,
 } from '../common'
+import { buildDefaultSubscriptionUserAgent } from '../../constants/profile'
 import { LiveUptimeDisplay } from './LiveUptimeDisplay'
 import { sortBypassItems } from '../../utils/bypassSort'
 import { UwpAppListModal } from '../setting/UwpAppListModal'
@@ -289,6 +291,8 @@ export const SettingView: React.FC = () => {
   const [fallbackLazy, setFallbackLazy] = useState<boolean>(
     DEFAULT_FALLBACK_LAZY,
   )
+  const [subscriptionUserAgentInput, setSubscriptionUserAgentInput] =
+    useState<string>('')
   const [appDataDir, setAppDataDir] = useState<string>('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null)
@@ -967,6 +971,13 @@ export const SettingView: React.FC = () => {
     if (!prev || prev.fallbackLazy !== config.fallbackLazy) {
       setFallbackLazy(config.fallbackLazy ?? DEFAULT_FALLBACK_LAZY)
     }
+    if (
+      !prev ||
+      (prev.subscriptionUserAgent ?? '') !==
+        (config.subscriptionUserAgent ?? '')
+    ) {
+      setSubscriptionUserAgentInput(config.subscriptionUserAgent ?? '')
+    }
   }, [config])
 
   const handleLogLevelChange = async (newLevel: string | number) => {
@@ -1040,6 +1051,37 @@ export const SettingView: React.FC = () => {
       await saveConfig({ ...config, testUrl: url })
       toast.success(t('settingsPage.toast.testUrlUpdated'))
     } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const defaultSubscriptionUa = buildDefaultSubscriptionUserAgent(
+    coreStatus?.version,
+  )
+
+  const handleSubscriptionUserAgentCommit = async (raw: string) => {
+    if (!config) return
+    const trimmed = raw.trim()
+    const current = config.subscriptionUserAgent?.trim() ?? ''
+    if (trimmed === current) {
+      if (raw !== current) setSubscriptionUserAgentInput(current)
+      return
+    }
+    try {
+      await saveConfig({
+        ...config,
+        subscriptionUserAgent: trimmed || null,
+      })
+      setSubscriptionUserAgentInput(trimmed)
+      toast.success(
+        trimmed
+          ? t('settingsPage.toast.subscriptionUaUpdated', { ua: trimmed })
+          : t('settingsPage.toast.subscriptionUaReset', {
+              ua: defaultSubscriptionUa,
+            }),
+      )
+    } catch (err) {
+      setSubscriptionUserAgentInput(current)
       toast.error(err instanceof Error ? err.message : String(err))
     }
   }
@@ -1843,6 +1885,45 @@ export const SettingView: React.FC = () => {
                 onChange={handleFallbackLazyToggle}
                 size="md"
               />
+            </div>
+          </div>
+
+          {/* Subscription User-Agent Subsection */}
+          <div className="pt-4 border-t border-border space-y-3">
+            <div className="flex items-center gap-2">
+              <Globe className="w-4 h-4 text-primary" />
+              <h4 className="text-xs font-semibold text-foreground">
+                {t('settingsPage.core.subscriptionTitle')}
+              </h4>
+            </div>
+
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-0.5 min-w-0 flex-1">
+                <label
+                  htmlFor="subscription-user-agent-input"
+                  className="text-xs font-medium text-foreground"
+                >
+                  {t('settingsPage.core.subscriptionUaLabel')}
+                </label>
+                <p className="text-[11px] text-muted-foreground">
+                  {t('settingsPage.core.subscriptionUaDesc')}
+                </p>
+              </div>
+              <div className="w-72 shrink-0">
+                <SubscriptionUserAgentInput
+                  id="subscription-user-agent-input"
+                  value={subscriptionUserAgentInput}
+                  onChange={setSubscriptionUserAgentInput}
+                  onCommit={handleSubscriptionUserAgentCommit}
+                  placeholder={t(
+                    'settingsPage.core.subscriptionUaPlaceholder',
+                    {
+                      ua: defaultSubscriptionUa,
+                    },
+                  )}
+                  defaultActionLabel={t('settingsPage.core.subscriptionUaAuto')}
+                />
+              </div>
             </div>
           </div>
         </div>

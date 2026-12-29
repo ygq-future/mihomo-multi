@@ -87,6 +87,8 @@ pub struct ProfileItem {
     pub node_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subscription_info: Option<SubscriptionInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<String>,
     #[serde(default = "default_profile_enabled")]
     pub enabled: bool,
 }
@@ -638,6 +640,10 @@ pub struct AppConfig {
     /// Interval in seconds for background host-level internet connectivity checks.
     #[serde(default = "default_network_check_interval_secs")]
     pub network_check_interval_secs: u32,
+    /// Optional global User-Agent override for remote subscription fetches.
+    /// When unset, defaults dynamically to `clash.meta/v<kernel_version>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription_user_agent: Option<String>,
     /// Custom terminal CLI command alias (defaults to "mm").
     #[serde(default = "default_cli_alias")]
     pub cli_alias: String,
@@ -723,6 +729,7 @@ impl Default for AppConfig {
             check_update_on_start: true,
             uwp_auto_exempt: false,
             network_check_interval_secs: default_network_check_interval_secs(),
+            subscription_user_agent: None,
             cli_alias: default_cli_alias(),
         }
     }
@@ -1121,6 +1128,39 @@ mod tests {
 
         let deserialized: AppConfig = serde_json::from_str(&json).expect("should deserialize config");
         assert!(deserialized.uwp_auto_exempt);
+    }
+
+    #[test]
+    fn test_subscription_user_agent_serde_compatibility() {
+        let legacy_config = r#"{"controllerSecret":"sec","theme":"system","logLevel":"info"}"#;
+        let cfg: AppConfig = serde_json::from_str(legacy_config).expect("legacy config should deserialize");
+        assert!(cfg.subscription_user_agent.is_none());
+
+        let default_json = serde_json::to_string(&AppConfig::default()).expect("serialize default config");
+        assert!(!default_json.contains("subscriptionUserAgent"));
+
+        let custom_cfg = AppConfig {
+            subscription_user_agent: Some("clash-verge/v2.4.2".to_string()),
+            ..AppConfig::default()
+        };
+        let custom_json = serde_json::to_string(&custom_cfg).expect("serialize custom config");
+        assert!(custom_json.contains("\"subscriptionUserAgent\":\"clash-verge/v2.4.2\""));
+        let round_trip: AppConfig = serde_json::from_str(&custom_json).expect("deserialize custom config");
+        assert_eq!(
+            round_trip.subscription_user_agent.as_deref(),
+            Some("clash-verge/v2.4.2")
+        );
+
+        let legacy_profile = r#"{"id":"p1","name":"Sub","type":"remote","url":"https://example.com/sub","filePath":"p1.yaml","autoUpdateIntervalMins":60,"lastUpdatedAt":0,"nodeCount":2}"#;
+        let profile: ProfileItem = serde_json::from_str(legacy_profile).expect("legacy profile should deserialize");
+        assert!(profile.user_agent.is_none());
+
+        let mut custom_profile = profile;
+        custom_profile.user_agent = Some("clash.meta/v1.19.25".to_string());
+        let profile_json = serde_json::to_string(&custom_profile).expect("serialize profile");
+        assert!(profile_json.contains("\"userAgent\":\"clash.meta/v1.19.25\""));
+        let profile_rt: ProfileItem = serde_json::from_str(&profile_json).expect("deserialize profile");
+        assert_eq!(profile_rt.user_agent.as_deref(), Some("clash.meta/v1.19.25"));
     }
 
     fn sample_residential(id: &str) -> ResidentialProxy {
