@@ -462,6 +462,7 @@ pub fn run() {
             query_port_egress_info,
             query_port_ip_quality,
             retry_port_ip_quality_source,
+            query_port_media_unlock,
             test_node_download_speed,
             test_port_download_speed,
             cancel_download_speed_test,

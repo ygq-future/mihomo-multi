@@ -304,6 +304,21 @@ export const retryPortIpQualitySource = (
     timeoutMs: timeoutMs ?? null,
   })
 
+export const queryPortMediaUnlock = (
+  port: number,
+  protocol: InboundProtocol,
+  timeoutMs?: number | null,
+): Promise<NodeMediaUnlockReport> =>
+  invokeDesktopOnly(
+    'query_port_media_unlock',
+    () => t('errors.chainEgressDesktopOnly'),
+    {
+      port,
+      protocol,
+      timeoutMs: timeoutMs ?? null,
+    },
+  )
+
 export const testNodeDownloadSpeed = (
   nodeName: string,
   profileId?: string | null,

@@ -2194,6 +2194,15 @@ pub async fn retry_port_ip_quality_source(
 }
 
 #[tauri::command]
+pub async fn query_port_media_unlock(
+    port: u16,
+    protocol: InboundProtocol,
+    timeout_ms: Option<u64>,
+) -> Result<NodeMediaUnlockReport, String> {
+    Ok(crate::core::ip_quality::query_port_media_unlock(port, protocol, timeout_ms).await)
+}
+
+#[tauri::command]
 pub async fn test_node_download_speed(
     node_name: String,
     profile_id: Option<String>,

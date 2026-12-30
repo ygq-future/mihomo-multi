@@ -263,6 +263,10 @@ export const IpQualityModal: React.FC<IpQualityModalProps> = ({
               ...state.nodeIpQualities,
               [key]: report,
             },
+            nodeIpQualityCachedAt: {
+              ...state.nodeIpQualityCachedAt,
+              [key]: Date.now(),
+            },
           }))
         } else {
           await storeState.probeNodeIpQuality(
@@ -310,6 +314,10 @@ export const IpQualityModal: React.FC<IpQualityModalProps> = ({
             ...state.nodeIpQualities,
             [key]: updated,
           },
+          nodeIpQualityCachedAt: {
+            ...state.nodeIpQualityCachedAt,
+            [key]: Date.now(),
+          },
         }))
       } catch (err) {
         setQualityError(String(err))
@@ -327,14 +335,33 @@ export const IpQualityModal: React.FC<IpQualityModalProps> = ({
     setMediaError(null)
     setMediaLoading(true)
     try {
-      await useAppStore
-        .getState()
-        .probeNodeMediaUnlock(
-          currentTarget.nodeName,
-          currentTarget.profileId,
-          currentTarget.runtimeKey,
-          true,
+      if (currentTarget.portProbe) {
+        const report = await api.queryPortMediaUnlock(
+          currentTarget.portProbe.port,
+          currentTarget.portProbe.protocol,
         )
+        if (mediaSeqRef.current !== mSeq) return
+        const key = getTargetCacheKey(currentTarget)
+        useAppStore.setState((state) => ({
+          nodeMediaUnlocks: {
+            ...state.nodeMediaUnlocks,
+            [key]: report,
+          },
+          nodeMediaUnlockCachedAt: {
+            ...state.nodeMediaUnlockCachedAt,
+            [key]: Date.now(),
+          },
+        }))
+      } else {
+        await useAppStore
+          .getState()
+          .probeNodeMediaUnlock(
+            currentTarget.nodeName,
+            currentTarget.profileId,
+            currentTarget.runtimeKey,
+            true,
+          )
+      }
     } catch (err) {
       if (mediaSeqRef.current !== mSeq) return
       setMediaError(err instanceof Error ? err.message : String(err))

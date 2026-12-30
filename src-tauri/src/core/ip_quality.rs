@@ -77,15 +77,6 @@ fn build_http_client_with_scheme(
     builder.build().map_err(AppError::Network)
 }
 
-fn build_http_client(
-    proxy_port: Option<u16>,
-    user_agent: &str,
-    timeout: Duration,
-    follow_redirects: bool,
-) -> AppResult<reqwest::Client> {
-    build_http_client_with_scheme(proxy_port, "http", user_agent, timeout, follow_redirects)
-}
-
 pub fn parse_cleanip_response(body: &str, latency_ms: u32) -> Result<CleanIpQualitySource, String> {
     let v: Value = serde_json::from_str(body).map_err(|e| format!("CleanIP JSON parse error: {e}"))?;
     if v["ok"].as_bool() != Some(true) {
@@ -936,9 +927,9 @@ async fn probe_cf_loc(client: &reqwest::Client, host: &str) -> Option<String> {
     parse_cf_trace_loc(&body)
 }
 
-async fn probe_netflix(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockItem {
+async fn probe_netflix(proxy_port: Option<u16>, proxy_scheme: &str, timeout: Duration) -> MediaUnlockItem {
     let start = Instant::now();
-    let res = match build_http_client(proxy_port, BROWSER_USER_AGENT, timeout, true) {
+    let res = match build_http_client_with_scheme(proxy_port, proxy_scheme, BROWSER_USER_AGENT, timeout, true) {
         Ok(client) => {
             let r1 = client
                 .get("https://www.netflix.com/title/81280792")
@@ -971,9 +962,9 @@ async fn probe_netflix(proxy_port: Option<u16>, timeout: Duration) -> MediaUnloc
     }
 }
 
-async fn probe_youtube(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockItem {
+async fn probe_youtube(proxy_port: Option<u16>, proxy_scheme: &str, timeout: Duration) -> MediaUnlockItem {
     let start = Instant::now();
-    let res = match build_http_client(proxy_port, BROWSER_USER_AGENT, timeout, true) {
+    let res = match build_http_client_with_scheme(proxy_port, proxy_scheme, BROWSER_USER_AGENT, timeout, true) {
         Ok(client) => match client
             .get("https://www.youtube.com/premium")
             .header("Cookie", "CONSENT=YES+cb")
@@ -999,9 +990,9 @@ async fn probe_youtube(proxy_port: Option<u16>, timeout: Duration) -> MediaUnloc
     }
 }
 
-async fn probe_tiktok(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockItem {
+async fn probe_tiktok(proxy_port: Option<u16>, proxy_scheme: &str, timeout: Duration) -> MediaUnlockItem {
     let start = Instant::now();
-    let res = match build_http_client(proxy_port, BROWSER_USER_AGENT, timeout, true) {
+    let res = match build_http_client_with_scheme(proxy_port, proxy_scheme, BROWSER_USER_AGENT, timeout, true) {
         Ok(client) => match client
             .get("https://www.tiktok.com/explore")
             .header("Accept-Language", "en-US,en;q=0.9")
@@ -1030,10 +1021,11 @@ async fn probe_tiktok(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlock
     }
 }
 
-async fn probe_disney(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockItem {
+async fn probe_disney(proxy_port: Option<u16>, proxy_scheme: &str, timeout: Duration) -> MediaUnlockItem {
     let start = Instant::now();
     let res = async {
-        let client = build_http_client(proxy_port, BROWSER_USER_AGENT, timeout, true).ok()?;
+        let client =
+            build_http_client_with_scheme(proxy_port, proxy_scheme, BROWSER_USER_AGENT, timeout, true).ok()?;
         let dev_resp = client
             .post("https://disney.api.edge.bamgrid.com/devices")
             .header("authorization", format!("Bearer {DISNEY_CLIENT_TOKEN}"))
@@ -1105,9 +1097,9 @@ async fn probe_disney(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlock
     }
 }
 
-async fn probe_prime(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockItem {
+async fn probe_prime(proxy_port: Option<u16>, proxy_scheme: &str, timeout: Duration) -> MediaUnlockItem {
     let start = Instant::now();
-    let res = match build_http_client(proxy_port, BROWSER_USER_AGENT, timeout, true) {
+    let res = match build_http_client_with_scheme(proxy_port, proxy_scheme, BROWSER_USER_AGENT, timeout, true) {
         Ok(client) => match client
             .get("https://www.primevideo.com")
             .header("Accept-Language", "en-US,en;q=0.9")
@@ -1132,9 +1124,9 @@ async fn probe_prime(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockI
     }
 }
 
-async fn probe_chatgpt(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockItem {
+async fn probe_chatgpt(proxy_port: Option<u16>, proxy_scheme: &str, timeout: Duration) -> MediaUnlockItem {
     let start = Instant::now();
-    let res = match build_http_client(proxy_port, BROWSER_USER_AGENT, timeout, true) {
+    let res = match build_http_client_with_scheme(proxy_port, proxy_scheme, BROWSER_USER_AGENT, timeout, true) {
         Ok(client) => {
             let f_comp = client
                 .get("https://api.openai.com/compliance/cookie_requirements")
@@ -1167,9 +1159,9 @@ async fn probe_chatgpt(proxy_port: Option<u16>, timeout: Duration) -> MediaUnloc
     }
 }
 
-async fn probe_claude(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockItem {
+async fn probe_claude(proxy_port: Option<u16>, proxy_scheme: &str, timeout: Duration) -> MediaUnlockItem {
     let start = Instant::now();
-    let res = match build_http_client(proxy_port, BROWSER_USER_AGENT, timeout, false) {
+    let res = match build_http_client_with_scheme(proxy_port, proxy_scheme, BROWSER_USER_AGENT, timeout, false) {
         Ok(client) => {
             let loc = probe_cf_loc(&client, "claude.ai").await;
             let mut status = 0u16;
@@ -1201,9 +1193,9 @@ async fn probe_claude(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlock
     }
 }
 
-async fn probe_gemini(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockItem {
+async fn probe_gemini(proxy_port: Option<u16>, proxy_scheme: &str, timeout: Duration) -> MediaUnlockItem {
     let start = Instant::now();
-    let res = match build_http_client(proxy_port, BROWSER_USER_AGENT, timeout, true) {
+    let res = match build_http_client_with_scheme(proxy_port, proxy_scheme, BROWSER_USER_AGENT, timeout, true) {
         Ok(client) => match client
             .get("https://gemini.google.com/")
             .header("Accept-Language", "en-US,en;q=0.9")
@@ -1229,9 +1221,9 @@ async fn probe_gemini(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlock
     }
 }
 
-async fn probe_reddit(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlockItem {
+async fn probe_reddit(proxy_port: Option<u16>, proxy_scheme: &str, timeout: Duration) -> MediaUnlockItem {
     let start = Instant::now();
-    let res = match build_http_client(proxy_port, BROWSER_USER_AGENT, timeout, true) {
+    let res = match build_http_client_with_scheme(proxy_port, proxy_scheme, BROWSER_USER_AGENT, timeout, true) {
         Ok(client) => match client
             .get("https://www.reddit.com/svc/shreddit/reddit-chat")
             .header("Accept-Language", "en-US,en;q=0.9")
@@ -1258,17 +1250,33 @@ async fn probe_reddit(proxy_port: Option<u16>, timeout: Duration) -> MediaUnlock
 }
 
 pub async fn query_media_unlock(proxy_port: Option<u16>, timeout_ms: Option<u64>) -> NodeMediaUnlockReport {
+    query_media_unlock_with_scheme(proxy_port, "http", timeout_ms).await
+}
+
+pub async fn query_port_media_unlock(
+    port: u16,
+    protocol: InboundProtocol,
+    timeout_ms: Option<u64>,
+) -> NodeMediaUnlockReport {
+    query_media_unlock_with_scheme(Some(port), protocol_to_proxy_scheme(protocol), timeout_ms).await
+}
+
+async fn query_media_unlock_with_scheme(
+    proxy_port: Option<u16>,
+    proxy_scheme: &str,
+    timeout_ms: Option<u64>,
+) -> NodeMediaUnlockReport {
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(DEFAULT_MEDIA_TIMEOUT_MS).clamp(2000, 20_000));
     let (chatgpt, claude, gemini, tiktok, netflix, youtube, disney, prime, reddit) = tokio::join!(
-        probe_chatgpt(proxy_port, timeout),
-        probe_claude(proxy_port, timeout),
-        probe_gemini(proxy_port, timeout),
-        probe_tiktok(proxy_port, timeout),
-        probe_netflix(proxy_port, timeout),
-        probe_youtube(proxy_port, timeout),
-        probe_disney(proxy_port, timeout),
-        probe_prime(proxy_port, timeout),
-        probe_reddit(proxy_port, timeout),
+        probe_chatgpt(proxy_port, proxy_scheme, timeout),
+        probe_claude(proxy_port, proxy_scheme, timeout),
+        probe_gemini(proxy_port, proxy_scheme, timeout),
+        probe_tiktok(proxy_port, proxy_scheme, timeout),
+        probe_netflix(proxy_port, proxy_scheme, timeout),
+        probe_youtube(proxy_port, proxy_scheme, timeout),
+        probe_disney(proxy_port, proxy_scheme, timeout),
+        probe_prime(proxy_port, proxy_scheme, timeout),
+        probe_reddit(proxy_port, proxy_scheme, timeout),
     );
 
     NodeMediaUnlockReport {
