@@ -2274,9 +2274,11 @@ export const PortTableView: React.FC = () => {
                           if (isRunning) {
                             return (
                               <span
-                                className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0 cursor-help"
+                                className="inline-flex items-center justify-center w-3.5 h-3.5 shrink-0 cursor-help"
                                 title={t('ports.statusListening')}
-                              />
+                              >
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                              </span>
                             )
                           }
 
@@ -2651,7 +2653,7 @@ export const PortTableView: React.FC = () => {
                                     }
                                     size="sm"
                                     dot
-                                    className="!text-[10px] !py-0.5 !px-1.5 shrink-0"
+                                    className="!text-[10px] leading-none !py-0.5 !px-1.5 shrink-0"
                                     title={
                                       drift?.message ||
                                       t('ports.nodeMissingDirectTitle')
@@ -2672,7 +2674,7 @@ export const PortTableView: React.FC = () => {
                                   variant="danger"
                                   size="sm"
                                   dot
-                                  className="!text-[10px] !py-0.5 !px-1.5 shrink-0"
+                                  className="!text-[10px] leading-none !py-0.5 !px-1.5 shrink-0"
                                   title={t('ports.primaryTimeoutTitle')}
                                 >
                                   {t('ports.abnormal')}
@@ -2881,7 +2883,7 @@ export const PortTableView: React.FC = () => {
                                         isManualFallback,
                                       )
                                     }}
-                                    className={`shrink-0 focus:outline-none ${
+                                    className={`inline-flex items-center shrink-0 focus:outline-none ${
                                       isDraggingThis
                                         ? 'cursor-grabbing'
                                         : canClickFallback
@@ -2893,7 +2895,7 @@ export const PortTableView: React.FC = () => {
                                       <Badge
                                         variant="primary"
                                         size="sm"
-                                        className="!text-[9px] !py-0 !px-1.5 shrink-0 bg-primary/15 text-primary border-primary/40 font-medium"
+                                        className="h-[18px] leading-none !text-[9px] !py-0 !px-1.5 shrink-0 bg-primary/15 text-primary border-primary/40 font-medium"
                                       >
                                         {t('ports.dropToSwapHint')}
                                       </Badge>
@@ -2902,7 +2904,7 @@ export const PortTableView: React.FC = () => {
                                         variant="primary"
                                         size="sm"
                                         dot
-                                        className="!text-[9px] !py-0 !px-1.5 shrink-0 bg-primary/20 text-primary border-primary/40 font-medium animate-pulse group-hover/fb:bg-primary/30"
+                                        className="h-[18px] leading-none !text-[9px] !py-0 !px-1.5 shrink-0 bg-primary/20 text-primary border-primary/40 font-medium animate-pulse group-hover/fb:bg-primary/30"
                                       >
                                         <span className="group-hover/fb:hidden">
                                           {t('ports.manualLocked')}
@@ -2916,7 +2918,7 @@ export const PortTableView: React.FC = () => {
                                         variant="warning"
                                         size="sm"
                                         dot
-                                        className="!text-[9px] !py-0 !px-1.5 shrink-0 animate-pulse"
+                                        className="h-[18px] leading-none !text-[9px] !py-0 !px-1.5 shrink-0 animate-pulse"
                                         title={t(
                                           'ports.autoFallbackActiveTitle',
                                         )}
@@ -2924,7 +2926,7 @@ export const PortTableView: React.FC = () => {
                                         {t('ports.autoFallbackActive')}
                                       </Badge>
                                     ) : (
-                                      <span className="text-[10px] font-mono text-muted-foreground/70 shrink-0 bg-secondary/80 px-1.5 py-0.5 rounded transition-colors group-hover/fb:text-primary group-hover/fb:bg-primary/10">
+                                      <span className="inline-flex items-center h-[18px] leading-none text-[10px] font-mono text-muted-foreground/70 shrink-0 bg-secondary/80 px-1.5 rounded transition-colors group-hover/fb:text-primary group-hover/fb:bg-primary/10">
                                         <span className="group-hover/fb:hidden">
                                           {t('ports.standby')}
                                         </span>
