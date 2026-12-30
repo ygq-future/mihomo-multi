@@ -1050,6 +1050,20 @@ async fn recheck_node_delay_concurrent(
     None
 }
 
+/// Lazily verifies host online state at most once per poll, avoiding external
+/// HTTP probes when no fallback recheck or timeout state write is needed.
+async fn resolve_system_online(
+    monitor: &crate::core::network_monitor::SystemNetworkMonitor,
+    cache: &mut Option<bool>,
+) -> bool {
+    if let Some(online) = *cache {
+        return online;
+    }
+    let online = monitor.check_now().await.online;
+    *cache = Some(online);
+    online
+}
+
 #[tauri::command]
 pub async fn get_port_fallback_statuses(
     app: AppHandle,
@@ -1078,7 +1092,7 @@ pub async fn get_port_fallback_statuses(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let system_online = state.network_monitor.check_now().await.online;
+    let mut system_online_cache: Option<bool> = None;
 
     for m in mappings
         .into_iter()
@@ -1130,7 +1144,9 @@ pub async fn get_port_fallback_statuses(
         let need_first_timeout_recheck = should_recheck_timeout(&primary_history, cached_primary_entry);
         let need_fallback_recovery_probe = !m.manual_fallback && is_fallback_active && primary_profile_enabled;
         let mut primary_recheck_succeeded = false;
-        if system_online && (need_first_timeout_recheck || need_fallback_recovery_probe) {
+        if (need_first_timeout_recheck || need_fallback_recovery_probe)
+            && resolve_system_online(&state.network_monitor, &mut system_online_cache).await
+        {
             let cooldown_secs = if need_first_timeout_recheck {
                 NODE_RECHECK_COOLDOWN_SECS
             } else {
@@ -1189,8 +1205,8 @@ pub async fn get_port_fallback_statuses(
             .map(|p| p.history)
             .unwrap_or_default();
         let mut kernel_fb_history_delay = fb_history.last().map(|h| h.delay);
-        if system_online
-            && should_recheck_timeout(&fb_history, cached_fb_entry)
+        if should_recheck_timeout(&fb_history, cached_fb_entry)
+            && resolve_system_online(&state.network_monitor, &mut system_online_cache).await
             && let Some(d) = recheck_node_delay_concurrent(
                 &engine,
                 &fb_runtime_name,
@@ -1210,11 +1226,11 @@ pub async fn get_port_fallback_statuses(
         // fallback node is reachable, and Mihomo has not yet switched `fb-{port}` to the backup node,
         // immediately trigger group healthcheck and re-query `fb-{port}` so fallback engages without delay.
         let primary_known_timeout = kernel_primary_timed_out || cached_primary_entry == Some(None);
-        if system_online
-            && !m.manual_fallback
+        if !m.manual_fallback
             && !is_fallback_active
             && primary_known_timeout
             && fallback_latency.is_some()
+            && resolve_system_online(&state.network_monitor, &mut system_online_cache).await
         {
             let _ = engine
                 .test_group_delay(&group_name, Some(&default_url), Some(default_timeout))
@@ -1242,15 +1258,28 @@ pub async fn get_port_fallback_statuses(
             m.node_name.clone()
         };
 
+        let primary_timeout_write =
+            ((is_fallback_active && !m.manual_fallback) || primary_known_timeout) && primary_latency.is_none();
+        let fb_timeout_write = kernel_fb_timed_out && fallback_latency.is_none();
+        let needs_online_check = primary_timeout_write
+            || fb_timeout_write
+            || (primary_latency.is_none() && m.latency.is_some())
+            || (m.auto_heal && primary_latency.is_none() && fallback_latency.is_none());
+        let system_online = if needs_online_check {
+            resolve_system_online(&state.network_monitor, &mut system_online_cache).await
+        } else {
+            system_online_cache.unwrap_or(true)
+        };
+
         if system_online {
-            if ((is_fallback_active && !m.manual_fallback) || primary_known_timeout) && primary_latency.is_none() {
+            if primary_timeout_write {
                 latency_updates.push((primary_runtime_name, None));
                 latency_updates.push((m.node_name.clone(), None));
             } else if let Some(d) = primary_latency {
                 latency_updates.push((primary_runtime_name, Some(d)));
                 latency_updates.push((m.node_name.clone(), Some(d)));
             }
-            if kernel_fb_timed_out && fallback_latency.is_none() {
+            if fb_timeout_write {
                 latency_updates.push((fb_runtime_name, None));
                 latency_updates.push((fallback_node.clone(), None));
             } else if let Some(d) = fallback_latency {

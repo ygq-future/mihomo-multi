@@ -222,6 +222,66 @@ test('auto-fallback degrades to amber when backup is healthy and escalates to ro
   assert.equal(driftedWithFallback.health, 'degraded')
   assert.equal(driftedWithFallback.reason, 'auto_fallback')
   assert.match(driftedWithFallback.cardFrameClass, /border-amber-500/)
+
+  // Primary timed out with no fallbackStatus yet (e.g. right after saving a new dead primary)
+  // but fallback has a confirmed healthy latency -> amber degraded, NOT flashing rose error
+  const pendingFallbackSwitch = resolvePortCardState(
+    makeInput({
+      mapping: baseMapping,
+      fallbackProfile: subB,
+      fallbackStatus: undefined,
+      latencies: { '[SubA] HK-01': null, '[SubB] SG-01': 65 },
+    }),
+  )
+  assert.equal(pendingFallbackSwitch.health, 'degraded')
+  assert.equal(pendingFallbackSwitch.reason, 'auto_fallback')
+  assert.equal(pendingFallbackSwitch.isAutoFallbackActive, false)
+  assert.match(pendingFallbackSwitch.cardFrameClass, /border-amber-500/)
+
+  // Unknown fallback latency must NOT optimistically show amber fallback
+  const unknownFallbackLatency = resolvePortCardState(
+    makeInput({
+      mapping: baseMapping,
+      fallbackProfile: subB,
+      fallbackStatus: undefined,
+      latencies: { '[SubA] HK-01': null },
+    }),
+  )
+  assert.equal(unknownFallbackLatency.health, 'error')
+  assert.equal(unknownFallbackLatency.reason, 'node_timeout')
+
+  // Disabled fallback profile with healthy cached latency must still surface error
+  const disabledFallback = resolvePortCardState(
+    makeInput({
+      mapping: baseMapping,
+      fallbackProfile: { ...subB, enabled: false },
+      fallbackStatus: undefined,
+      latencies: { '[SubA] HK-01': null, '[SubB] SG-01': 65 },
+    }),
+  )
+  assert.equal(disabledFallback.health, 'error')
+  assert.equal(disabledFallback.reason, 'node_timeout')
+
+  // Stale fallbackStatus from previous primary node must NOT keep newly-healthy primary in amber fallback
+  const switchedToHealthyPrimary = resolvePortCardState(
+    makeInput({
+      mapping: { ...baseMapping, nodeName: 'HK-02' },
+      fallbackProfile: subB,
+      fallbackStatus: {
+        ...fbStatus,
+        primaryNode: 'HK-01',
+        isFallbackActive: true,
+      },
+      latencies: {
+        '[SubA] HK-01': null,
+        '[SubA] HK-02': 45,
+        '[SubB] SG-01': 65,
+      },
+    }),
+  )
+  assert.equal(switchedToHealthyPrimary.health, 'healthy')
+  assert.equal(switchedToHealthyPrimary.reason, 'listening')
+  assert.equal(switchedToHealthyPrimary.isAutoFallbackActive, false)
 })
 
 test('manual fallback reflects fallback node health rather than primary node timeout', () => {

@@ -899,16 +899,19 @@ impl AppState {
 
     pub async fn save_port_mapping(&self, mut mapping: PortMapping) -> AppResult<PortMapping> {
         let previous = self.port_router.get_port_mapping_by_id(&mapping.id);
+        let primary_changed = previous.as_ref().is_none_or(|old| {
+            old.port != mapping.port
+                || old.protocol != mapping.protocol
+                || old.profile_id != mapping.profile_id
+                || old.node_name != mapping.node_name
+        });
         let chain_changed = (mapping.residential_proxy_id.is_some()
             || previous.as_ref().is_some_and(|old| old.residential_proxy_id.is_some()))
-            && previous.as_ref().is_none_or(|old| {
-                old.port != mapping.port
-                    || old.protocol != mapping.protocol
-                    || old.profile_id != mapping.profile_id
-                    || old.node_name != mapping.node_name
-                    || old.residential_proxy_id != mapping.residential_proxy_id
-            });
-        if chain_changed {
+            && (primary_changed
+                || previous
+                    .as_ref()
+                    .is_some_and(|old| old.residential_proxy_id != mapping.residential_proxy_id));
+        if primary_changed || chain_changed {
             mapping.latency = None;
         }
         let ctx = self.port_probe_context();

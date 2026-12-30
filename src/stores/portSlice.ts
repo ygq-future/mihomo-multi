@@ -8,6 +8,20 @@ import type {
 } from '../types'
 import type { ProxySlice } from './proxySlice'
 let fetchPortMappingsSeq = 0
+let fetchFallbackStatusesSeq = 0
+
+function doesFallbackStatusMatchMapping(
+  mapping: PortMapping,
+  status: PortFallbackStatus,
+): boolean {
+  return (
+    mapping.enabled &&
+    Boolean(mapping.fallbackNodeName?.trim()) &&
+    status.port === mapping.port &&
+    status.primaryNode === mapping.nodeName &&
+    status.fallbackNode === mapping.fallbackNodeName
+  )
+}
 
 export interface PortSlice {
   portMappings: PortMapping[]
@@ -82,6 +96,7 @@ export const createPortSlice: StateCreator<
   isPortModalOpen: false,
   fetchPortMappings: async () => {
     const seq = ++fetchPortMappingsSeq
+    const fallbackSeq = ++fetchFallbackStatusesSeq
     set({ portLoading: true })
     const driftPromise = api.getDriftReports()
     const fallbackPromise = api.getPortFallbackStatuses()
@@ -114,10 +129,19 @@ export const createPortSlice: StateCreator<
 
       void fallbackPromise
         .then((fallbackList) => {
-          if (seq !== fetchPortMappingsSeq) return
+          if (
+            seq !== fetchPortMappingsSeq ||
+            fallbackSeq !== fetchFallbackStatusesSeq
+          ) {
+            return
+          }
+          const latestMappings = get().portMappings
           const fallbackStatuses: Record<string, PortFallbackStatus> = {}
           for (const s of fallbackList) {
-            fallbackStatuses[s.mappingId] = s
+            const mapping = latestMappings.find((m) => m.id === s.mappingId)
+            if (mapping && doesFallbackStatusMatchMapping(mapping, s)) {
+              fallbackStatuses[s.mappingId] = s
+            }
           }
           set({ fallbackStatuses })
         })
@@ -144,8 +168,12 @@ export const createPortSlice: StateCreator<
   },
 
   fetchFallbackStatuses: async () => {
+    const seq = ++fetchFallbackStatusesSeq
     try {
       const fallbackList = await api.getPortFallbackStatuses()
+      if (seq !== fetchFallbackStatusesSeq) {
+        return []
+      }
       const fallbackStatuses: Record<string, PortFallbackStatus> = {}
       const storeState = get() as unknown as {
         profiles?: Array<{ id: string; name: string }>
@@ -162,18 +190,19 @@ export const createPortSlice: StateCreator<
       }
 
       for (const s of fallbackList) {
-        fallbackStatuses[s.mappingId] = s
         const mapping = storeState.portMappings?.find(
           (m) => m.id === s.mappingId,
         )
-        const profile = mapping
-          ? storeState.profiles?.find((p) => p.id === mapping.profileId)
-          : null
-        const fbProfile = mapping
-          ? storeState.profiles?.find(
-              (p) => p.id === (mapping.fallbackProfileId || mapping.profileId),
-            )
-          : null
+        if (!mapping || !doesFallbackStatusMatchMapping(mapping, s)) {
+          continue
+        }
+        fallbackStatuses[s.mappingId] = s
+        const profile = storeState.profiles?.find(
+          (p) => p.id === mapping.profileId,
+        )
+        const fbProfile = storeState.profiles?.find(
+          (p) => p.id === (mapping.fallbackProfileId || mapping.profileId),
+        )
 
         const mainKey = profile
           ? `[${profile.name}] ${s.primaryNode}`
@@ -249,19 +278,36 @@ export const createPortSlice: StateCreator<
 
   savePortMapping: async (mapping) => {
     fetchPortMappingsSeq += 1
+    fetchFallbackStatusesSeq += 1
     set({ portLoading: true, portError: null })
     try {
       const saved = await api.savePortMapping(mapping)
-      const [driftReports, occupiedPorts, fallbackList] = await Promise.all([
+      fetchFallbackStatusesSeq += 1
+      const [driftReports, occupiedPorts] = await Promise.all([
         api.getDriftReports().catch(() => []),
         api.getOccupiedPorts().catch(() => []),
-        api.getPortFallbackStatuses().catch(() => []),
       ])
-      const fallbackStatuses: Record<string, PortFallbackStatus> = {}
-      for (const s of fallbackList) {
-        fallbackStatuses[s.mappingId] = s
-      }
       set((state) => {
+        const previous = state.portMappings.find((p) => p.id === saved.id)
+        const fallbackConfigChanged =
+          !saved.enabled ||
+          !saved.fallbackNodeName?.trim() ||
+          !previous ||
+          previous.port !== saved.port ||
+          previous.protocol !== saved.protocol ||
+          previous.profileId !== saved.profileId ||
+          previous.nodeName !== saved.nodeName ||
+          (previous.fallbackProfileId ?? '') !==
+            (saved.fallbackProfileId ?? '') ||
+          (previous.fallbackNodeName ?? '') !== (saved.fallbackNodeName ?? '')
+        const nextFallbackStatuses =
+          fallbackConfigChanged && saved.id in state.fallbackStatuses
+            ? Object.fromEntries(
+                Object.entries(state.fallbackStatuses).filter(
+                  ([key]) => key !== saved.id,
+                ),
+              )
+            : state.fallbackStatuses
         const index = state.portMappings.findIndex((p) => p.id === saved.id)
         const updated =
           index >= 0
@@ -272,12 +318,15 @@ export const createPortSlice: StateCreator<
           portEgressIps: {},
           driftReports,
           occupiedPorts,
-          fallbackStatuses,
+          fallbackStatuses: nextFallbackStatuses,
           portLoading: false,
           isPortModalOpen: false,
           editingPortMapping: null,
         }
       })
+      get()
+        .fetchFallbackStatuses()
+        .catch(() => {})
       return saved
     } catch (err) {
       set({

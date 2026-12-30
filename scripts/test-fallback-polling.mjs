@@ -394,7 +394,14 @@ test('fetchPortMappings commits portMappings before slow drift and fallback prob
   let resolveDrift
   let resolveFallback
   const mappings = [
-    { id: 'port-2', enabled: true, profileId: 'profile-1', nodeName: 'node-a' },
+    {
+      id: 'port-2',
+      port: 7892,
+      enabled: true,
+      profileId: 'profile-1',
+      nodeName: 'node-a',
+      fallbackNodeName: 'node-b',
+    },
   ]
   const store = createStore({
     getPortMappings: async () => mappings,
@@ -421,11 +428,19 @@ test('fetchPortMappings commits portMappings before slow drift and fallback prob
   assert.equal(Object.keys(store.get().fallbackStatuses).length, 0)
 
   resolveDrift([{ mappingId: 'port-2', status: 'healthy' }])
-  resolveFallback([status])
+  resolveFallback([
+    {
+      ...status,
+      mappingId: 'port-2',
+      port: 7892,
+      primaryNode: 'node-a',
+      fallbackNode: 'node-b',
+    },
+  ])
   await new Promise((resolve) => setTimeout(resolve, 0))
 
   assert.equal(store.get().driftReports.length, 1)
-  assert.equal(store.get().fallbackStatuses['port-1']?.primaryNode, 'primary')
+  assert.equal(store.get().fallbackStatuses['port-2']?.primaryNode, 'node-a')
 })
 
 test('fetchPortMappings discards stale background drift and fallback results when superseded', async () => {

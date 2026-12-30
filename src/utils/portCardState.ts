@@ -199,11 +199,21 @@ export function resolvePortCardState(input: PortCardStateInput): PortCardState {
       ? buildNodeRuntimeKey(effectiveFbProfile?.name, mapping.fallbackNodeName)
       : ''
 
+  const matchingFallbackStatus =
+    fallbackStatus &&
+    fallbackStatus.port === mapping.port &&
+    fallbackStatus.primaryNode === mapping.nodeName &&
+    fallbackStatus.fallbackNode === mapping.fallbackNodeName
+      ? fallbackStatus
+      : undefined
   const isManualFallback = hasFallback && Boolean(mapping.manualFallback)
   const isAutoFallbackActive =
     hasFallback &&
     !isManualFallback &&
-    Boolean(fallbackStatus?.isFallbackActive && !fallbackStatus?.manualFallback)
+    Boolean(
+      matchingFallbackStatus?.isFallbackActive &&
+        !matchingFallbackStatus?.manualFallback,
+    )
 
   const primaryLatency = resolvePrimaryLatency(
     mapping,
@@ -217,7 +227,7 @@ export function resolvePortCardState(input: PortCardStateInput): PortCardState {
     mapping,
     effectiveFbProfile,
     fallbackNodeKey,
-    fallbackStatus,
+    matchingFallbackStatus,
     latencies,
   )
 
@@ -228,6 +238,8 @@ export function resolvePortCardState(input: PortCardStateInput): PortCardState {
       (isAutoFallbackActive && primaryLatency === undefined))
   const isFallbackTimeout =
     hasFallback && isLatencyTimedOut(fallbackLatency, timeoutLimit)
+  const isFallbackKnownHealthy =
+    hasFallback && typeof fallbackLatency === 'number' && !isFallbackTimeout
 
   const primaryDisabled =
     primaryProfile && !primaryProfile.enabled ? primaryProfile : null
@@ -293,8 +305,14 @@ export function resolvePortCardState(input: PortCardStateInput): PortCardState {
       reason = 'listening'
     }
   } else if (!isDirectCard && isRunning && isPrimaryTimeout) {
-    health = 'error'
-    reason = hasFallback && isFallbackTimeout ? 'both_timeout' : 'node_timeout'
+    if (isFallbackKnownHealthy && !fallbackDisabled) {
+      health = 'degraded'
+      reason = 'auto_fallback'
+    } else {
+      health = 'error'
+      reason =
+        hasFallback && isFallbackTimeout ? 'both_timeout' : 'node_timeout'
+    }
   } else if (!isDirectCard && standbyDisabledProfile) {
     health = 'degraded'
     reason = 'standby_profile_disabled'

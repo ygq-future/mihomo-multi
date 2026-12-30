@@ -2520,6 +2520,10 @@ export const PortTableView: React.FC = () => {
                           recentlySwappedIds[m.id],
                         )
                         const isSwappingThis = Boolean(swappingPortIds[m.id])
+                        const isFallbackVisualActive =
+                          isAutoFallbackActive ||
+                          (cardState.health === 'degraded' &&
+                            cardState.reason === 'auto_fallback')
                         const canClickFallback =
                           m.enabled && !isAutoFallbackActive && !isSwappingThis
 
@@ -2705,7 +2709,7 @@ export const PortTableView: React.FC = () => {
                                       ? 'bg-muted/10 border-border/40 text-muted-foreground/60 hover:border-border/80'
                                       : isManualFallback
                                         ? 'bg-primary/10 border-primary/40 text-foreground hover:border-primary/70 hover:bg-primary/15 group/fb'
-                                        : isAutoFallbackActive
+                                        : isFallbackVisualActive
                                           ? 'bg-amber-500/10 border-amber-500/30 text-foreground hover:border-amber-500/60'
                                           : 'bg-muted/20 border-dashed border-border/80 text-muted-foreground hover:border-primary/50 hover:bg-primary/5 hover:text-foreground group/fb'
                                 }`}
@@ -2750,7 +2754,7 @@ export const PortTableView: React.FC = () => {
                                           ? `${t('ports.fallbackDisabledTitle')} · ${t('ports.dragFallbackHint')}`
                                           : isManualFallback
                                             ? t('ports.fallbackManualTitle')
-                                            : isAutoFallbackActive
+                                            : isFallbackVisualActive
                                               ? `${t('ports.fallbackAutoTitle')} · ${t('ports.dragFallbackHint')}`
                                               : t('ports.fallbackStandbyTitle')
                                       }
@@ -2759,7 +2763,7 @@ export const PortTableView: React.FC = () => {
                                         className={`w-3 h-3 shrink-0 ${
                                           isManualFallback
                                             ? 'text-primary animate-pulse'
-                                            : isAutoFallbackActive
+                                            : isFallbackVisualActive
                                               ? 'text-amber-500 animate-pulse'
                                               : 'text-muted-foreground/60 group-hover/fb:text-primary'
                                         }`}
@@ -2907,7 +2911,7 @@ export const PortTableView: React.FC = () => {
                                           {t('ports.clickRestoreAuto')}
                                         </span>
                                       </Badge>
-                                    ) : isAutoFallbackActive ? (
+                                    ) : isFallbackVisualActive ? (
                                       <Badge
                                         variant="warning"
                                         size="sm"
