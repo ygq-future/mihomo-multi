@@ -131,6 +131,15 @@ export const enUS: Record<TranslationKey, string> = {
   'ports.manualFallbackOn': 'Manual fallback node enabled',
   'ports.manualFallbackOff': 'Restored automatic fallback mode',
   'ports.manualFallbackFail': 'Failed to toggle fallback mode',
+  'ports.autoHealOn': 'Never-disconnect enabled on port {port}',
+  'ports.autoHealOff': 'Never-disconnect disabled on port {port}',
+  'ports.autoHealFail': 'Failed to toggle never-disconnect',
+  'ports.autoHealingTitle':
+    'Testing same-region nodes to automatically switch to the best reachable node...',
+  'ports.enableAutoHealTitle':
+    'Enable never-disconnect (auto-test & replace with best same-region node if primary & backup fail)',
+  'ports.disableAutoHealTitle':
+    'Never-disconnect active (auto-replaces with best same-region node when primary & backup fail) — click to disable',
   'ports.allLatencyDone': 'All enabled ports tested',
   'ports.tunDisabled': 'TUN mode disabled',
   'ports.sysProxyDisabledWithEnv': 'System proxy disabled and env vars cleared',
@@ -439,6 +448,13 @@ export const enUS: Record<TranslationKey, string> = {
   'addPort.bypassCnTitle': 'Smart Bypass Mainland China (Direct)',
   'addPort.bypassCnDesc':
     'Mainland China domains and IPs go direct without proxy',
+  'addPort.autoHealTitle': 'Never Disconnect (Same-Region Auto-Heal)',
+  'addPort.autoHealDesc':
+    'When primary & backup are both unreachable, tests all same-region nodes and switches to the best low-multiplier, low-latency node automatically',
+  'addPort.autoHealResidentialDisabled':
+    'Disabled for residential proxy chains to avoid silently switching the exit',
+  'addPort.autoHealUnknownRegionHint':
+    'No recognized region detected in this node name; add a region tag for same-region auto-heal',
   // Traffic Sniffer Panel
   'sniffer.residentialSuffix': '{name} · Residential',
   'sniffer.sandboxClosedToast': 'Sandbox closed; captured domains locked',
@@ -1515,6 +1531,9 @@ export const enUS: Record<TranslationKey, string> = {
   'app.proxyRestored':
     'Mihomo core is running again; the system proxy was restored to port :{port}.',
   'app.proxyRestoredTitle': 'System proxy restored',
+  'app.portAutoHealed':
+    'Port :{port} switched to "{newNode}" ({latency} ms{multTag}) after primary & backup went offline',
+  'app.portAutoHealedTitle': 'Auto-Heal Switched Node',
   'ports.latencyTesting': 'Testing...',
   'ports.latencyTimeout': 'Timeout',
   'ports.residentialProxyTooltip':

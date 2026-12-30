@@ -18,6 +18,7 @@ export interface PortSlice {
   portInitialized: boolean
   testingPortIds: Record<string, boolean>
   testingFbPortIds: Record<string, boolean>
+  healingPortIds: Record<string, boolean>
   isTestingAllPorts: boolean
   portError: string | null
   editingPortMapping: PortMapping | null
@@ -33,6 +34,8 @@ export interface PortSlice {
     id: string,
     manualFallback: boolean,
   ) => Promise<PortMapping>
+  togglePortAutoHeal: (id: string, autoHeal: boolean) => Promise<PortMapping>
+  setPortHealing: (mappingId: string, healing: boolean) => void
   swapPortFallback: (id: string) => Promise<PortMapping>
   swapPortMappingPorts: (
     firstId: string,
@@ -72,6 +75,7 @@ export const createPortSlice: StateCreator<
   portInitialized: false,
   testingPortIds: {},
   testingFbPortIds: {},
+  healingPortIds: {},
   isTestingAllPorts: false,
   portError: null,
   editingPortMapping: null,
@@ -428,6 +432,45 @@ export const createPortSlice: StateCreator<
       set({ portError: errMsg })
       throw err
     }
+  },
+
+  togglePortAutoHeal: async (id, autoHeal) => {
+    set((state) => ({
+      portMappings: state.portMappings.map((p) =>
+        p.id === id ? { ...p, autoHeal } : p,
+      ),
+    }))
+    try {
+      const updated = await api.togglePortAutoHeal(id, autoHeal)
+      set((state) => ({
+        portMappings: state.portMappings.map((p) =>
+          p.id === id ? updated : p,
+        ),
+      }))
+      return updated
+    } catch (err) {
+      set((state) => ({
+        portMappings: state.portMappings.map((p) =>
+          p.id === id ? { ...p, autoHeal: !autoHeal } : p,
+        ),
+      }))
+      const errMsg = err instanceof Error ? err.message : String(err)
+      set({ portError: errMsg })
+      throw err
+    }
+  },
+
+  setPortHealing: (mappingId, healing) => {
+    set((state) => {
+      if (Boolean(state.healingPortIds[mappingId]) === healing) return state
+      const next = { ...state.healingPortIds }
+      if (healing) {
+        next[mappingId] = true
+      } else {
+        delete next[mappingId]
+      }
+      return { healingPortIds: next }
+    })
   },
 
   swapPortFallback: async (id) => {

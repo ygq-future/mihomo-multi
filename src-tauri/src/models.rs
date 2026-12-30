@@ -359,6 +359,8 @@ pub struct PortMapping {
     pub bypass_cn: bool,
     #[serde(default)]
     pub manual_fallback: bool,
+    #[serde(default)]
+    pub auto_heal: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<PortRule>,
 }
@@ -380,6 +382,7 @@ impl Default for PortMapping {
             fallback_node_name: None,
             bypass_cn: true,
             manual_fallback: false,
+            auto_heal: false,
             rules: Vec::new(),
         }
     }
@@ -403,6 +406,30 @@ pub struct PortFallbackStatus {
     pub primary_latency: Option<u32>,
     pub fallback_latency: Option<u32>,
     pub last_updated: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PortAutoHealEvent {
+    pub mapping_id: String,
+    pub port: u16,
+    pub region_code: String,
+    pub old_node_name: String,
+    pub new_node_name: String,
+    pub new_profile_id: String,
+    pub new_profile_name: String,
+    pub latency_ms: u32,
+    pub multiplier: f64,
+    pub tested_count: usize,
+    pub available_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PortAutoHealStatusEvent {
+    pub mapping_id: String,
+    pub port: u16,
+    pub healing: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

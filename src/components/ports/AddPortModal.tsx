@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUpDown,
   Building2,
+  Infinity as InfinityIcon,
   Loader2,
   Network,
   Radio,
@@ -141,6 +142,7 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
   const [fallbackNodeName, setFallbackNodeName] = useState<string>('')
   const [description, setDescription] = useState<string>('')
   const [bypassCn, setBypassCn] = useState<boolean>(true)
+  const [autoHeal, setAutoHeal] = useState<boolean>(false)
   const [selectedResidentialProxyId, setSelectedResidentialProxyId] =
     useState<string>('')
   const [chainExitProfileId, setChainExitProfileId] = useState<string>('')
@@ -235,6 +237,7 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
         setFallbackNodeName(initialMapping.fallbackNodeName || '')
         setDescription(initialMapping.description || '')
         setBypassCn(initialMapping.bypassCn ?? true)
+        setAutoHeal(Boolean(initialMapping.autoHeal))
         setSelectedResidentialProxyId(initialMapping.residentialProxyId || '')
         setChainExitProfileId(initialMapping.chainExitProfileId || '')
         setChainExitNodeName(initialMapping.chainExitNodeName || '')
@@ -259,6 +262,7 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
         setChainExitProfileId('')
         setChainExitNodeName('')
         setBypassCn(true)
+        setAutoHeal(false)
         setSelectedResidentialProxyId('')
       }
     }
@@ -460,6 +464,7 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
       // Chain ports must send all traffic through the exit: bypass rules,
       // fallback nodes and per-port rules are all bypassed by design.
       setBypassCn(false)
+      setAutoHeal(false)
       setFallbackProfileId('')
       setFallbackNodeName('')
     } else {
@@ -1154,6 +1159,7 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
         fallbackNodeName: fallbackNodeName.trim() || null,
         bypassCn: isChainMode ? false : bypassCn,
         manualFallback: initialMapping?.manualFallback,
+        autoHeal: selectedResidentialProxyId ? false : autoHeal,
         rules: isChainMode ? [] : initialMapping?.rules,
         description: description.trim() || undefined,
         enabled: isEditing && initialMapping ? initialMapping.enabled : true,
@@ -1902,6 +1908,36 @@ export const AddPortModal: React.FC<AddPortModalProps> = ({
             checked={isChainMode ? false : bypassCn}
             onChange={setBypassCn}
             disabled={isChainMode}
+            size="sm"
+          />
+        </div>
+        {/* Auto-Heal (Never Disconnect) Switch */}
+        <div className="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-secondary/20">
+          <div className="min-w-0">
+            <label
+              htmlFor="auto-heal-switch"
+              className={`text-xs font-medium text-foreground inline-flex items-center gap-1.5 ${
+                selectedResidentialProxyId
+                  ? 'cursor-not-allowed'
+                  : 'cursor-pointer'
+              }`}
+            >
+              <InfinityIcon className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              {t('addPort.autoHealTitle')}
+            </label>
+            <p className="text-[10px] text-muted-foreground mt-0.5 leading-relaxed">
+              {selectedResidentialProxyId
+                ? t('addPort.autoHealResidentialDisabled')
+                : selectedNodeRegion?.code === 'OTHER'
+                  ? t('addPort.autoHealUnknownRegionHint')
+                  : t('addPort.autoHealDesc')}
+            </p>
+          </div>
+          <Switch
+            id="auto-heal-switch"
+            checked={selectedResidentialProxyId ? false : autoHeal}
+            onChange={setAutoHeal}
+            disabled={Boolean(selectedResidentialProxyId)}
             size="sm"
           />
         </div>

@@ -59,6 +59,7 @@ impl PortRouter {
             fallback_node_name: None,
             bypass_cn: false,
             manual_fallback: false,
+            auto_heal: false,
             residential_proxy_id: None,
             chain_exit_profile_id: None,
             chain_exit_node_name: None,
@@ -236,11 +237,12 @@ impl PortRouter {
                     .as_deref()
                     .is_some_and(|id| !id.trim().is_empty())
                 || mapping.manual_fallback
+                || mapping.auto_heal
             {
                 return Err(AppError::InvalidConfig(
                     crate::tr!(
-                        "住宅代理链端口不支持备用节点或手动降级，以避免出口被静默切换",
-                        "Residential proxy chain ports do not support fallback nodes or manual failover, to avoid silently switching the exit"
+                        "住宅代理链端口不支持备用节点、手动降级或永不断联，以避免出口被静默切换",
+                        "Residential proxy chain ports do not support fallback nodes, manual failover, or auto-heal, to avoid silently switching the exit"
                     )
                     .to_string(),
                 ));
@@ -248,6 +250,10 @@ impl PortRouter {
             // Chain listeners must send every destination through the chain; CN bypass and
             // per-port/global rules are intentionally ignored by the generator.
             mapping.bypass_cn = false;
+        }
+
+        if is_direct {
+            mapping.auto_heal = false;
         }
 
         if !is_direct {
@@ -766,6 +772,150 @@ impl PortRouter {
         self.persist_metadata()
     }
 
+    pub fn toggle_auto_heal(&self, id: &str, auto_heal: bool) -> AppResult<PortMapping> {
+        let mut target = self
+            .get_port_mapping_by_id(id)
+            .ok_or_else(|| port_mapping_not_found(id))?;
+
+        let is_direct = target.id == crate::models::FIXED_DIRECT_PORT_ID || target.node_name == "DIRECT";
+        if is_direct {
+            return Err(AppError::InvalidConfig(
+                crate::tr!(
+                    "直连监听不支持永不断联功能",
+                    "The direct listener does not support auto-heal"
+                )
+                .to_string(),
+            ));
+        }
+
+        if target.residential_proxy_id.is_some() {
+            return Err(AppError::InvalidConfig(
+                crate::tr!(
+                    "住宅代理链端口不支持永不断联功能，以避免出口被静默切换",
+                    "Residential proxy chain ports do not support auto-heal, to avoid silently switching the exit"
+                )
+                .to_string(),
+            ));
+        }
+
+        target.auto_heal = auto_heal;
+        {
+            let mut guard = self.ports.write();
+            if let Some(pos) = guard.iter().position(|p| p.id == id) {
+                guard[pos].auto_heal = auto_heal;
+            }
+        }
+
+        self.persist_metadata()?;
+        info!(
+            "Port mapping '{}' on port {} toggled auto_heal={}",
+            id, target.port, auto_heal
+        );
+        Ok(target)
+    }
+
+    /// Atomically replaces a port's primary node after an auto-heal full-region speedtest.
+    ///
+    /// Re-verifies under the write lock that the mapping still exists, remains enabled with
+    /// `auto_heal == true`, still points to `(expected_profile_id, expected_node_name)` (so a
+    /// concurrent manual edit by the user is never overwritten), and that the chosen replacement
+    /// node does not violate the 1:1 node binding invariant.
+    ///
+    /// Returns:
+    /// - `Ok(Some(updated))` when the replacement succeeded and persisted.
+    /// - `Ok(None)` when the mapping was deleted, disabled, turned off `auto_heal`, or edited
+    ///   concurrently while probing.
+    /// - `Err(AppError::DuplicateNodeBinding { .. })` when another port claimed the candidate
+    ///   concurrently (caller can retry with the next ranked candidate).
+    pub fn apply_auto_heal_replacement(
+        &self,
+        id: &str,
+        expected_profile_id: &str,
+        expected_node_name: &str,
+        new_profile_id: String,
+        new_node_name: String,
+        new_latency: u32,
+    ) -> AppResult<Option<PortMapping>> {
+        let (previous, updated) = {
+            let mut guard = self.ports.write();
+            let Some(pos) = guard.iter().position(|p| p.id == id) else {
+                return Ok(None);
+            };
+            let current = &guard[pos];
+            if !current.enabled
+                || !current.auto_heal
+                || current.residential_proxy_id.is_some()
+                || current.id == crate::models::FIXED_DIRECT_PORT_ID
+                || current.node_name == "DIRECT"
+                || current.profile_id != expected_profile_id
+                || current.node_name != expected_node_name
+            {
+                return Ok(None);
+            }
+
+            if current.chain_exit_node_name.as_deref() == Some(new_node_name.as_str()) {
+                let exit_pid = current.chain_exit_profile_id.as_deref().unwrap_or(&current.profile_id);
+                if exit_pid == new_profile_id {
+                    return Err(AppError::InvalidConfig(
+                        crate::tr!(
+                            "上游节点不能与链式出口节点相同",
+                            "Upstream node cannot match the chain exit node"
+                        )
+                        .to_string(),
+                    ));
+                }
+            }
+
+            // Preserve the 1:1 strict node binding invariant across non-residential listeners.
+            for existing in guard.iter() {
+                if existing.id != id
+                    && existing.residential_proxy_id.is_none()
+                    && existing.profile_id == new_profile_id
+                    && existing.node_name == new_node_name
+                {
+                    return Err(AppError::DuplicateNodeBinding {
+                        node_name: new_node_name,
+                        port: existing.port,
+                    });
+                }
+            }
+
+            let previous = current.clone();
+            let mut updated = previous.clone();
+            updated.profile_id = new_profile_id;
+            updated.node_name = new_node_name;
+            updated.manual_fallback = false;
+            updated.latency = Some(new_latency);
+
+            // If the newly selected primary happens to equal the configured fallback, clear fallback
+            // so the listener does not point primary and backup at the same node.
+            if updated.fallback_node_name.as_deref() == Some(updated.node_name.as_str()) {
+                let fb_pid = updated.fallback_profile_id.as_deref().unwrap_or(&previous.profile_id);
+                if fb_pid == updated.profile_id {
+                    updated.fallback_profile_id = None;
+                    updated.fallback_node_name = None;
+                }
+            }
+
+            guard[pos] = updated.clone();
+            (previous, updated)
+        };
+
+        if let Err(err) = self.persist_metadata() {
+            let mut guard = self.ports.write();
+            if let Some(pos) = guard.iter().position(|p| p.id == id) {
+                guard[pos] = previous;
+            }
+            return Err(err);
+        }
+
+        info!(
+            "Auto-heal replaced port {} primary node '{}' -> '{}' ({}ms)",
+            updated.port, expected_node_name, updated.node_name, new_latency
+        );
+        Ok(Some(updated))
+    }
+
     pub fn update_port_latency(&self, id: &str, latency: Option<u32>) -> AppResult<()> {
         let mut found = false;
         {
@@ -803,6 +953,7 @@ mod tests {
             fallback_node_name: None,
             bypass_cn: true,
             manual_fallback: false,
+            auto_heal: false,
             residential_proxy_id: None,
             chain_exit_profile_id: None,
             chain_exit_node_name: None,
@@ -1285,6 +1436,101 @@ mod tests {
         let persisted = reloaded.get_port_mapping_by_id("chain-swap").expect("persisted chain");
         assert_eq!(persisted.port, 10211);
         assert_eq!(persisted.latency, None);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_toggle_auto_heal_and_validation() {
+        let temp_dir = std::env::temp_dir().join(format!("test_port_router_auto_heal_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let router = PortRouter::new(temp_dir.clone());
+        let ctx = chain_ctx();
+
+        // Direct listener rejects auto_heal toggle
+        assert!(
+            router
+                .toggle_auto_heal(crate::models::FIXED_DIRECT_PORT_ID, true)
+                .is_err()
+        );
+
+        // Normal listener toggles and persists auto_heal
+        let m = create_test_mapping("heal-1", 10300, "prof-1", "HK-01", false);
+        router.save_port_mapping(m, &ctx).expect("save normal");
+        let toggled = router.toggle_auto_heal("heal-1", true).expect("enable auto_heal");
+        assert!(toggled.auto_heal);
+        let reloaded = PortRouter::new(temp_dir.clone());
+        assert!(reloaded.get_port_mapping_by_id("heal-1").unwrap().auto_heal);
+
+        // Residential chain rejects auto_heal both on save and toggle
+        let mut res_chain = create_test_mapping("heal-chain", 10301, "prof-1", "HK-02", false);
+        res_chain.residential_proxy_id = Some("res-1".to_string());
+        res_chain.auto_heal = true;
+        assert!(router.save_port_mapping(res_chain.clone(), &ctx).is_err());
+        res_chain.auto_heal = false;
+        router
+            .save_port_mapping(res_chain, &ctx)
+            .expect("save chain without auto_heal");
+        assert!(router.toggle_auto_heal("heal-chain", true).is_err());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_apply_auto_heal_replacement_respects_invariants_and_toctou() {
+        let temp_dir = std::env::temp_dir().join(format!("test_port_router_auto_heal_replace_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let router = PortRouter::new(temp_dir.clone());
+        let ctx = PortProbeContext::default();
+
+        let mut m1 = create_test_mapping("heal-m1", 10310, "prof-1", "HK-01", false);
+        m1.auto_heal = true;
+        m1.manual_fallback = true;
+        m1.fallback_profile_id = Some("prof-1".into());
+        m1.fallback_node_name = Some("HK-02".into());
+        router.save_port_mapping(m1, &ctx).expect("save m1");
+
+        let m2 = create_test_mapping("heal-m2", 10311, "prof-1", "HK-03", false);
+        router.save_port_mapping(m2, &ctx).expect("save m2");
+
+        // Disabled mapping returns Ok(None)
+        let disabled_res = router
+            .apply_auto_heal_replacement("heal-m1", "prof-1", "HK-01", "prof-1".into(), "HK-04".into(), 60)
+            .expect("disabled no-op");
+        assert!(disabled_res.is_none());
+
+        // Enable m1 directly in memory for test without OS socket binding dependency
+        {
+            let mut guard = router.ports.write();
+            guard.iter_mut().find(|p| p.id == "heal-m1").unwrap().enabled = true;
+        }
+
+        // Cannot steal HK-03 already bound to m2
+        let dup_err = router
+            .apply_auto_heal_replacement("heal-m1", "prof-1", "HK-01", "prof-1".into(), "HK-03".into(), 55)
+            .expect_err("must reject 1:1 binding duplicate");
+        assert!(matches!(dup_err, AppError::DuplicateNodeBinding { .. }));
+
+        // Stale primary expectation (user manually edited concurrently) returns Ok(None)
+        let stale = router
+            .apply_auto_heal_replacement("heal-m1", "prof-1", "HK-OLD", "prof-1".into(), "HK-04".into(), 55)
+            .expect("stale no-op");
+        assert!(stale.is_none());
+
+        // Valid replacement updates primary, resets manual_fallback, sets latency, and persists
+        let updated = router
+            .apply_auto_heal_replacement("heal-m1", "prof-1", "HK-01", "prof-2".into(), "HK-04".into(), 58)
+            .expect("replace succeeds")
+            .expect("updated mapping");
+        assert_eq!(updated.profile_id, "prof-2");
+        assert_eq!(updated.node_name, "HK-04");
+        assert_eq!(updated.latency, Some(58));
+        assert!(!updated.manual_fallback);
+
+        let reloaded = PortRouter::new(temp_dir.clone());
+        let persisted = reloaded.get_port_mapping_by_id("heal-m1").unwrap();
+        assert_eq!(persisted.node_name, "HK-04");
+        assert_eq!(persisted.profile_id, "prof-2");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

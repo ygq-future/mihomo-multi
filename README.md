@@ -111,7 +111,7 @@ With a single managed Mihomo sidecar (~30 MB RAM), you can visually spin up and 
 - **Inline Selector Speedtest & Region Quick-Search**: Type 2-letter region codes (`jp`, `hk`, `us`, `sg`, etc., across 55+ regions) inside node/port/residential selectors to filter instantly, and run single or batch latency tests right inside the dropdown.
 
 ### 2. Deterministic Anti-Leak: Same-Region Failover & Chained Proxy Exits
-- **Same-Region Fallback**: Attach a fallback node from the same region to any port. If the primary node times out, traffic fails over smoothly and automatically switches back once recovered.
+- **Same-Region Fallback & Never-Disconnect Auto-Heal**: Attach a fallback node from the same region to any port for smooth automatic failover, and optionally enable per-port **Auto-Heal** so that if both primary and backup become unreachable, the backend automatically speed-tests all unbound same-region nodes and hot-reloads the best composite latency + traffic-multiplier node.
 - **Chained Proxy Exits (`Relay → Residential IP / Subscription Node`)**: Manage authenticated HTTP/SOCKS5 residential proxies—or pick any subscription node directly—to chain `Local Port → Subscription Relay → Exit Proxy → Target` with zero manual YAML, complete with failover and candidate probing.
   - **Fail-Closed IP Protection**: Chained ports bypass direct/split rules and fallbacks; if the relay or exit proxy is unavailable, traffic is strictly `REJECT`ed—never leaked to direct.
   - **Pre-Flight Connection Test**: Test any `Relay → Exit` combination before creating a port using an isolated temporary Mihomo instance to verify end-to-end latency, final IPv4, and geolocation without touching live listeners.

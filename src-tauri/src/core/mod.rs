@@ -1,4 +1,5 @@
 pub mod app_updater;
+pub mod auto_heal;
 pub mod auto_updater;
 pub mod autostart;
 pub mod clash_client;
@@ -18,6 +19,7 @@ pub mod kernel_updater;
 pub mod latency_probe;
 pub mod network_monitor;
 pub mod node_analytics;
+pub mod node_region;
 pub mod port_probe;
 pub mod port_router;
 pub mod process_history;

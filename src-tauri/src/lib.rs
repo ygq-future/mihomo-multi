@@ -404,6 +404,9 @@ pub fn run() {
             // Start background profile auto-updater
             app_state.auto_updater.start(app_handle.clone(), app_state.clone());
 
+            // Start background auto-heal watchdog for listeners with never-disconnect enabled
+            app_state.auto_heal.clone().spawn_watchdog(app_state.clone());
+
             // UWP loopback maintenance: drop exemptions of uninstalled apps and, when the user
             // previously chose "exempt all", exempt AppContainers installed since then. The
             // elevated step only runs when there is an actual difference to apply.
@@ -442,6 +445,7 @@ pub fn run() {
             delete_port_mapping,
             toggle_port_mapping,
             toggle_manual_fallback,
+            toggle_port_auto_heal,
             swap_port_fallback,
             swap_port_mapping_ports,
             test_port_mapping_delay,

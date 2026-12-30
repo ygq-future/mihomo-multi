@@ -756,6 +756,7 @@ mod tests {
             fallback_node_name: None,
             bypass_cn: true,
             manual_fallback: false,
+            auto_heal: false,
             residential_proxy_id: None,
             chain_exit_profile_id: None,
             chain_exit_node_name: None,

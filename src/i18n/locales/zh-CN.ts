@@ -117,6 +117,14 @@ export const zhCN = {
   'ports.manualFallbackOn': '已主动启用备用节点',
   'ports.manualFallbackOff': '已恢复自动兜底模式',
   'ports.manualFallbackFail': '切换备用模式失败',
+  'ports.autoHealOn': '端口 {port} 已开启永不断联',
+  'ports.autoHealOff': '端口 {port} 已关闭永不断联',
+  'ports.autoHealFail': '切换永不断联开关失败',
+  'ports.autoHealingTitle': '正在对同区域节点执行全量测速并自动切换最优节点...',
+  'ports.enableAutoHealTitle':
+    '开启永不断联（主备不可用时自动全量测速并切换同区域最优节点）',
+  'ports.disableAutoHealTitle':
+    '已开启永不断联（主备不可用时自动切换同区域最优节点），点击关闭',
   'ports.allLatencyDone': '全部已启用端口延迟测试完成',
   'ports.tunDisabled': '已关闭 TUN 模式',
   'ports.sysProxyDisabledWithEnv': '已关闭系统代理并清除环境变量',
@@ -392,6 +400,13 @@ export const zhCN = {
     '链式模式已强制关闭：该端口全量流量固定从链式出口发出',
   'addPort.bypassCnTitle': '智能绕过大陆网站 (直连)',
   'addPort.bypassCnDesc': '开启后中国大陆域名与 IP 直连，不经过绑定节点',
+  'addPort.autoHealTitle': '永不断联 (同区域自动寻优)',
+  'addPort.autoHealDesc':
+    '主备节点均不可用时，自动对同区域节点全量测速，综合延迟与倍率选出最优节点替换（高倍率节点自动后排）',
+  'addPort.autoHealResidentialDisabled':
+    '住宅代理链已禁用：避免出口节点被静默切换',
+  'addPort.autoHealUnknownRegionHint':
+    '当前节点未识别到明确地区标签，请确保节点名含地区标识以便同区域寻优',
   // Traffic Sniffer Panel
   'sniffer.residentialSuffix': '{name} · 住宅出口',
   'sniffer.sandboxClosedToast': '沙盒窗口已关闭，已锁定本次捕获的关联域名',
@@ -1384,6 +1399,9 @@ export const zhCN = {
   'app.proxyRestored':
     'Mihomo 内核已恢复运行，系统代理已自动恢复绑定至端口 :{port}。',
   'app.proxyRestoredTitle': '系统代理自动恢复',
+  'app.portAutoHealed':
+    '端口 :{port} 主备均不可用，已自动切换至「{newNode}」({latency} ms{multTag})',
+  'app.portAutoHealedTitle': '永不断联自动切换',
   'ports.latencyTesting': '测延迟中...',
   'ports.latencyTimeout': '超时',
   'ports.residentialProxyTooltip': '住宅代理 {protocol} {server}:{port}',

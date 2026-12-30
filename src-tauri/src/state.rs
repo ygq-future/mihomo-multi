@@ -1,3 +1,4 @@
+use crate::core::auto_heal::AutoHealCoordinator;
 use crate::core::auto_updater::AutoUpdater;
 use crate::core::config_generator::RuntimeGeneratorParams;
 use crate::core::icon_cache::ExecutableIconCache;
@@ -25,6 +26,7 @@ pub struct AppState {
     pub profile_manager: Arc<ProfileManager>,
     pub port_router: Arc<PortRouter>,
     pub auto_updater: Arc<AutoUpdater>,
+    pub auto_heal: Arc<AutoHealCoordinator>,
     pub config: Arc<RwLock<AppConfig>>,
     pub occupied_ports: Arc<RwLock<HashSet<u16>>>,
     pub app_dir: PathBuf,
@@ -53,6 +55,7 @@ impl AppState {
         let engine = Arc::new(KernelEngine::new(work_dir));
         let profile_manager = Arc::new(ProfileManager::new(app_dir.clone()));
         let auto_updater = Arc::new(AutoUpdater::new());
+        let auto_heal = Arc::new(AutoHealCoordinator::new());
         let occupied_ports = Arc::new(RwLock::new(HashSet::new()));
         let is_silent_start = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let initial_window_shown = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -182,6 +185,7 @@ impl AppState {
             profile_manager,
             port_router,
             auto_updater,
+            auto_heal,
             config,
             occupied_ports,
             app_dir,
@@ -926,6 +930,10 @@ impl AppState {
         }
         self.sync_runtime_with_event(PortChangeEvent::Saved(saved.clone()))
             .await?;
+        self.auto_heal.clear_port_cooldown(&saved.id);
+        if saved.auto_heal && saved.enabled {
+            self.auto_heal.notify_check();
+        }
         Ok(saved)
     }
 
@@ -1038,6 +1046,18 @@ impl AppState {
         Ok(updated)
     }
 
+    pub fn toggle_port_auto_heal(&self, id: &str, auto_heal: bool) -> AppResult<PortMapping> {
+        let updated = self.port_router.toggle_auto_heal(id, auto_heal)?;
+        self.auto_heal.clear_port_cooldown(id);
+        if updated.auto_heal && updated.enabled {
+            self.auto_heal.notify_check();
+        }
+        if let Some(handle) = self.app_handle.read().as_ref() {
+            let _ = handle.emit("port-mappings-changed", &PortChangeEvent::Saved(updated.clone()));
+        }
+        Ok(updated)
+    }
+
     pub async fn swap_port_fallback(&self, id: &str) -> AppResult<PortMapping> {
         let saved = self
             .port_router
@@ -1055,6 +1075,10 @@ impl AppState {
             })?;
         self.sync_runtime_with_event(PortChangeEvent::Saved(saved.clone()))
             .await?;
+        self.auto_heal.clear_port_cooldown(&saved.id);
+        if saved.auto_heal && saved.enabled {
+            self.auto_heal.notify_check();
+        }
         Ok(saved)
     }
 

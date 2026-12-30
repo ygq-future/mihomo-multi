@@ -576,6 +576,17 @@ pub async fn toggle_manual_fallback(
 }
 
 #[tauri::command]
+pub async fn toggle_port_auto_heal(
+    id: String,
+    auto_heal: bool,
+    state: State<'_, AppState>,
+) -> Result<PortMapping, String> {
+    state
+        .toggle_port_auto_heal(&id, auto_heal)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 pub async fn swap_port_fallback(id: String, state: State<'_, AppState>) -> Result<PortMapping, String> {
     state.swap_port_fallback(&id).await.map_err(|err| err.to_string())
 }
@@ -679,6 +690,9 @@ pub async fn test_port_mapping_delay(
         }
         Err(err) => {
             let _ = state.port_router.update_port_latency(&id, None);
+            if mapping.auto_heal && mapping.enabled {
+                state.auto_heal.notify_check();
+            }
             crate::tray::update_tray_menu(&app);
             Err(err.into())
         }
@@ -971,17 +985,6 @@ fn resolve_fallback_node_latency(
     }
 }
 
-/// Built-in connectivity probe URLs matching the frontend preset list.
-const BUILTIN_TEST_URLS: [&str; 4] = [
-    "http://cp.cloudflare.com/generate_204",
-    "http://www.google.com/generate_204",
-    "http://captive.apple.com/hotspot-detect.html",
-    "http://www.msftconnecttest.com/connecttest.txt",
-];
-
-/// Maximum number of probe URLs raced concurrently during a timeout recheck.
-const MAX_RECHECK_URLS: usize = 3;
-
 /// Detect a first-time transition from reachable -> timeout.
 /// Single-shot probes (especially on cold-start or transient target-site hiccups)
 /// can occasionally time out once; confirming once avoids false timeout alerts
@@ -998,26 +1001,8 @@ fn should_recheck_timeout(
     prev_history_reachable || cache_reachable
 }
 
-/// Build candidate URLs for timeout confirmation.
-/// - Built-in URL: race the configured URL alongside up to 2 other built-in URLs (max 3 total).
-/// - Custom URL: recheck only the user's configured URL to respect custom endpoint intent.
 fn build_recheck_urls(primary_url: &str) -> Vec<String> {
-    let trimmed = primary_url.trim();
-    let is_builtin = BUILTIN_TEST_URLS.iter().any(|&u| u.eq_ignore_ascii_case(trimmed));
-    if !is_builtin {
-        return vec![trimmed.to_string()];
-    }
-    let mut urls = Vec::with_capacity(MAX_RECHECK_URLS);
-    urls.push(trimmed.to_string());
-    for &candidate in &BUILTIN_TEST_URLS {
-        if urls.len() >= MAX_RECHECK_URLS {
-            break;
-        }
-        if !candidate.eq_ignore_ascii_case(trimmed) {
-            urls.push(candidate.to_string());
-        }
-    }
-    urls
+    crate::core::auto_heal::build_confirm_urls(primary_url)
 }
 
 static NODE_RECHECK_COOLDOWN: std::sync::LazyLock<
@@ -1274,6 +1259,9 @@ pub async fn get_port_fallback_statuses(
             }
             // Port mapping latency represents the primary node latency; never overwrite with fallback latency!
             let _ = state.port_router.update_port_latency(&m.id, primary_latency);
+            if m.auto_heal && primary_latency.is_none() && fallback_latency.is_none() {
+                state.auto_heal.notify_check();
+            }
         } else {
             // Host network is offline: preserve last known latencies instead of overwriting with false timeouts.
             primary_latency = cached_primary_entry.flatten().or(m.latency);

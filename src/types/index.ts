@@ -60,6 +60,7 @@ export interface PortMapping {
   fallbackNodeName?: string | null
   bypassCn: boolean
   manualFallback?: boolean
+  autoHeal?: boolean
   rules?: PortRule[]
   /**
    * 住宅出口 ID。设置后该端口进入链路模式：
@@ -211,6 +212,26 @@ export interface PortFallbackStatus {
   primaryLatency?: number | null
   fallbackLatency?: number | null
   lastUpdated: number
+}
+
+export interface PortAutoHealEvent {
+  mappingId: string
+  port: number
+  regionCode: string
+  oldNodeName: string
+  newNodeName: string
+  newProfileId: string
+  newProfileName: string
+  latencyMs: number
+  multiplier: number
+  testedCount: number
+  availableCount: number
+}
+
+export interface PortAutoHealStatusEvent {
+  mappingId: string
+  port: number
+  healing: boolean
 }
 
 export interface ProxyNode {

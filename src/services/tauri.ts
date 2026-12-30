@@ -211,6 +211,16 @@ export const toggleManualFallback = (
     { id, manualFallback },
   )
 
+export const togglePortAutoHeal = (
+  id: string,
+  autoHeal: boolean,
+): Promise<PortMapping> =>
+  invokeOrMock(
+    'toggle_port_auto_heal',
+    (m) => m.togglePortAutoHeal(id, autoHeal),
+    { id, autoHeal },
+  )
+
 export const swapPortFallback = (id: string): Promise<PortMapping> =>
   invokeOrMock('swap_port_fallback', (m) => m.swapPortFallback(id), { id })
 

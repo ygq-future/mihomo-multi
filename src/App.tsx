@@ -13,6 +13,8 @@ import type {
   KernelCrashedPayload,
   LatencyProgressPayload,
   LatencyUpdatePayload,
+  PortAutoHealEvent,
+  PortAutoHealStatusEvent,
   PortDriftReport,
   ProxyRestoredPayload,
 } from './types'
@@ -31,6 +33,7 @@ export const App: React.FC = () => {
     (state) => state.handleLatencyProgress,
   )
   const setDriftReports = useAppStore((state) => state.setDriftReports)
+  const setPortHealing = useAppStore((state) => state.setPortHealing)
   const isWindowVisible = useWindowVisibility()
   const locale = useI18nStore((state) => state.locale)
   // The backend destroys the hidden webview of a silent lightweight startup on `app_ready`.
@@ -216,6 +219,33 @@ export const App: React.FC = () => {
         )
       })
       .catch(() => {})
+
+    scope
+      .listen<PortAutoHealStatusEvent>('port-auto-heal-status', (event) => {
+        setPortHealing(event.payload.mappingId, event.payload.healing)
+      })
+      .catch(() => {})
+
+    scope
+      .listen<PortAutoHealEvent>('port-auto-healed', (event) => {
+        const payload = event.payload
+        fetchPortMappings().catch(() => {})
+        fetchLatencies().catch(() => {})
+        const multTag =
+          Math.abs(payload.multiplier - 1) > 1e-6
+            ? ` · ${Number(payload.multiplier.toFixed(2))}x`
+            : ''
+        toast.success(
+          t('app.portAutoHealed', {
+            port: payload.port,
+            newNode: payload.newNodeName,
+            latency: payload.latencyMs,
+            multTag,
+          }),
+          t('app.portAutoHealedTitle'),
+        )
+      })
+      .catch(() => {})
     scope
       .listen('core-status-changed', () => {
         fetchStatus()
@@ -252,6 +282,7 @@ export const App: React.FC = () => {
     handleLatencyUpdate,
     handleLatencyProgress,
     setDriftReports,
+    setPortHealing,
   ])
 
   useEffect(() => {

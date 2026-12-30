@@ -240,6 +240,9 @@ export const mockApi = {
   toggleManualFallback: (id: string, manualFallback: boolean): PortMapping =>
     makeMockPortMapping(id, { manualFallback }),
 
+  togglePortAutoHeal: (id: string, autoHeal: boolean): PortMapping =>
+    makeMockPortMapping(id, { autoHeal }),
+
   swapPortFallback: (id: string): PortMapping =>
     makeMockPortMapping(id, { manualFallback: false }),
 

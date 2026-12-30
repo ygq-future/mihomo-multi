@@ -8,6 +8,7 @@ import {
   Globe,
   GripVertical,
   History,
+  Infinity as InfinityIcon,
   Loader2,
   Network,
   Plus,
@@ -170,6 +171,8 @@ export const PortTableView: React.FC = () => {
     fetchProfileNodes,
     latencies,
     testingFbPortIds,
+    healingPortIds,
+    togglePortAutoHeal,
     fallbackStatuses,
     fetchFallbackStatuses,
     nodeEgressIps,
@@ -214,6 +217,8 @@ export const PortTableView: React.FC = () => {
       fetchProfileNodes: s.fetchProfileNodes,
       latencies: s.latencies,
       testingFbPortIds: s.testingFbPortIds,
+      healingPortIds: s.healingPortIds,
+      togglePortAutoHeal: s.togglePortAutoHeal,
       fallbackStatuses: s.fallbackStatuses,
       fetchFallbackStatuses: s.fetchFallbackStatuses,
       nodeEgressIps: s.nodeEgressIps,
@@ -884,6 +889,20 @@ export const PortTableView: React.FC = () => {
       toast.error(
         err instanceof Error ? err.message : t('ports.manualFallbackFail'),
       )
+    }
+  }
+
+  const handleToggleAutoHeal = async (m: PortMapping) => {
+    try {
+      const nextAutoHeal = !m.autoHeal
+      await togglePortAutoHeal(m.id, nextAutoHeal)
+      if (nextAutoHeal) {
+        toast.success(t('ports.autoHealOn', { port: m.port }))
+      } else {
+        toast.info(t('ports.autoHealOff', { port: m.port }))
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('ports.autoHealFail'))
     }
   }
 
@@ -2017,6 +2036,7 @@ export const PortTableView: React.FC = () => {
 
               const isTestingFb =
                 testingFbPortIds[m.id] || isTestingAllPorts || false
+              const isHealingThis = Boolean(healingPortIds[m.id])
               const fbLatencyProps = getLatencyBadgeProps(
                 fbLatency,
                 isTestingFb,
@@ -2175,6 +2195,17 @@ export const PortTableView: React.FC = () => {
                       )}
                       {!isDirectCard &&
                         (() => {
+                          if (isHealingThis) {
+                            return (
+                              <span
+                                className="inline-flex shrink-0 cursor-help"
+                                title={t('ports.autoHealingTitle')}
+                              >
+                                <Loader2 className="w-3.5 h-3.5 text-amber-500 animate-spin" />
+                              </span>
+                            )
+                          }
+
                           if (cardState.health === 'disabled') return null
 
                           if (cardState.health === 'core_stopped') {
@@ -3148,7 +3179,7 @@ export const PortTableView: React.FC = () => {
                       )}
                     </div>
                     {/* Actions Group */}
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0">
                       <QuickCopyMenu
                         port={m.port}
                         protocol={m.protocol}
@@ -3202,6 +3233,41 @@ export const PortTableView: React.FC = () => {
                               }
                             >
                               <Wrench className="w-3 h-3" />
+                            </button>
+                          )}
+                          {!m.residentialProxyId && (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleAutoHeal(m)}
+                              disabled={isHealingThis}
+                              aria-pressed={Boolean(m.autoHeal)}
+                              className={`p-1 rounded transition-colors ${
+                                isHealingThis
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-1 ring-inset ring-amber-500/35 animate-pulse'
+                                  : m.autoHeal
+                                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 ring-1 ring-inset ring-emerald-500/30 hover:bg-emerald-500/20'
+                                    : 'text-muted-foreground hover:text-foreground hover:bg-accent'
+                              } disabled:opacity-75`}
+                              title={
+                                isHealingThis
+                                  ? t('ports.autoHealingTitle')
+                                  : m.autoHeal
+                                    ? t('ports.disableAutoHealTitle')
+                                    : t('ports.enableAutoHealTitle')
+                              }
+                              aria-label={
+                                isHealingThis
+                                  ? t('ports.autoHealingTitle')
+                                  : m.autoHeal
+                                    ? t('ports.disableAutoHealTitle')
+                                    : t('ports.enableAutoHealTitle')
+                              }
+                            >
+                              {isHealingThis ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <InfinityIcon className="w-3 h-3" />
+                              )}
                             </button>
                           )}
                           {!isChainPort && (
