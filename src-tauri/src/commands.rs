@@ -1,4 +1,3 @@
-use crate::core::auto_updater::AutoUpdater;
 use crate::core::config_generator::chain_proxy_name;
 use crate::core::drift_guard::DriftGuard;
 use crate::core::port_probe::{PortTransport, is_port_available};
@@ -1274,14 +1273,9 @@ pub async fn add_remote_profile(
     user_agent: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ProfileItem, String> {
-    let fallback_ua = state.resolve_subscription_user_agent(None);
-    let item = state
-        .profile_manager
-        .add_remote_profile(name, url, interval_mins, user_agent.as_deref(), &fallback_ua)
+    state
+        .add_remote_profile(name, url, interval_mins, user_agent.as_deref())
         .await
-        .map_err(|err| err.to_string())?;
-    let _ = state.sync_runtime_config().await;
-    Ok(item)
 }
 
 #[tauri::command]
@@ -1290,12 +1284,7 @@ pub async fn add_local_profile(
     file_path: String,
     state: State<'_, AppState>,
 ) -> Result<ProfileItem, String> {
-    let item = state
-        .profile_manager
-        .add_local_profile(name, file_path)
-        .map_err(|err| err.to_string())?;
-    let _ = state.sync_runtime_config().await;
-    Ok(item)
+    state.add_local_profile(name, file_path).await
 }
 
 #[tauri::command]
@@ -1330,41 +1319,19 @@ pub async fn edit_profile(
     user_agent: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ProfileItem, String> {
-    let item = state
-        .profile_manager
+    state
         .edit_profile(&id, name, url, interval_mins, user_agent.as_deref())
-        .map_err(|err| err.to_string())?;
-    let _ = state.sync_runtime_config().await;
-    Ok(item)
+        .await
 }
 
 #[tauri::command]
 pub async fn set_profile_enabled(id: String, enabled: bool, state: State<'_, AppState>) -> Result<ProfileItem, String> {
-    let item = state
-        .profile_manager
-        .set_profile_enabled(&id, enabled)
-        .map_err(|err| err.to_string())?;
-    let _ = state.sync_runtime_config().await;
-    Ok(item)
+    state.set_profile_enabled(&id, enabled).await
 }
 
 #[tauri::command]
 pub async fn delete_profile(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    state
-        .profile_manager
-        .delete_profile(&id)
-        .map_err(|err| err.to_string())?;
-    let _ = state.sync_runtime_config().await;
-
-    let mappings = state.port_router.get_port_mappings();
-    let residential_proxies = state.config.read().residential_proxies.clone();
-    let drift_reports = DriftGuard::check_all(&mappings, &state.profile_manager, &residential_proxies);
-    let has_drift = drift_reports.iter().any(|r| r.status != DriftStatus::Healthy);
-    if has_drift {
-        let _ = app.emit("node-drift-detected", &drift_reports);
-    }
-
-    Ok(())
+    state.delete_profile(&id, Some(&app)).await
 }
 
 #[tauri::command]
@@ -1377,7 +1344,7 @@ pub async fn get_drift_reports(state: State<'_, AppState>) -> Result<Vec<PortDri
 
 #[tauri::command]
 pub async fn get_auto_updater_status(state: State<'_, AppState>) -> Result<AutoUpdaterStatus, String> {
-    Ok(state.auto_updater.get_status(&state))
+    Ok(state.get_auto_updater_status())
 }
 
 #[tauri::command]
@@ -1385,8 +1352,7 @@ pub async fn trigger_auto_update_check(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<AutoUpdateEventPayload>, String> {
-    let results = AutoUpdater::check_and_update_eligible_profiles(&app, &state).await;
-    Ok(results)
+    Ok(state.trigger_auto_update_check(Some(&app)).await)
 }
 
 #[tauri::command]

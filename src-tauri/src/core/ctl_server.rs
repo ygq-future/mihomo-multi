@@ -509,7 +509,16 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("POST", "/v1/restart-admin") => handle_restart_admin(state).await,
         ("GET", "/v1/ports") => handle_list_ports(state),
         ("GET", "/v1/subs") => handle_list_subs(state),
+        ("GET", "/v1/subs/show") => handle_show_sub(req, state),
+        ("POST", "/v1/subs/add-remote") => handle_add_remote_sub(req, state).await,
+        ("POST", "/v1/subs/add-local") => handle_add_local_sub(req, state).await,
+        ("POST", "/v1/subs/edit") => handle_edit_sub(req, state).await,
+        ("POST", "/v1/subs/enable") => handle_set_sub_enabled(req, state, true).await,
+        ("POST", "/v1/subs/disable") => handle_set_sub_enabled(req, state, false).await,
+        ("POST", "/v1/subs/rm") => handle_remove_sub(req, state).await,
         ("POST", "/v1/subs/update") => handle_update_subs(req, state).await,
+        ("GET", "/v1/subs/auto-update/status") => HttpResponse::ok(&state.get_auto_updater_status()),
+        ("POST", "/v1/subs/auto-update/check") => handle_auto_update_check(state).await,
         ("GET", "/v1/nodes") => handle_list_nodes(req, state),
         ("POST", "/v1/test/node") => handle_test_node(req, state).await,
         ("POST", "/v1/test/sub") => handle_test_sub(req, state).await,
@@ -817,10 +826,239 @@ fn handle_list_subs(state: &AppState) -> HttpResponse {
     HttpResponse::ok(&profiles)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubTargetRequest {
+    target: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubAddRemoteRequest {
+    name: String,
+    url: String,
+    #[serde(default)]
+    interval_mins: u32,
+    #[serde(default)]
+    user_agent: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubAddLocalRequest {
+    name: String,
+    file_path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubEditRequest {
+    target: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    interval_mins: Option<u32>,
+    #[serde(default)]
+    user_agent: Option<String>,
+    #[serde(default)]
+    clear_user_agent: bool,
+}
+
 fn resolve_profile<'a>(profiles: &'a [ProfileItem], target: &str) -> Option<&'a ProfileItem> {
-    profiles
+    let trimmed = target.trim();
+    if let Some(exact) = profiles
         .iter()
-        .find(|p| p.id == target || p.name.eq_ignore_ascii_case(target))
+        .find(|p| p.id == trimmed || p.name.eq_ignore_ascii_case(trimmed))
+    {
+        return Some(exact);
+    }
+    if trimmed.len() >= 6 {
+        let matches: Vec<&ProfileItem> = profiles.iter().filter(|p| p.id.starts_with(trimmed)).collect();
+        if matches.len() == 1 {
+            return Some(matches[0]);
+        }
+    }
+    None
+}
+
+fn resolve_profile_or_404<'a>(profiles: &'a [ProfileItem], target: &str) -> Result<&'a ProfileItem, HttpResponse> {
+    resolve_profile(profiles, target).ok_or_else(|| {
+        HttpResponse::err(
+            404,
+            "Not Found",
+            crate::tr!(
+                format!("未找到订阅 '{target}'"),
+                format!("subscription '{target}' not found")
+            ),
+        )
+    })
+}
+
+fn validate_remote_url(raw: &str) -> Result<(), HttpResponse> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        Ok(())
+    } else {
+        Err(HttpResponse::err(
+            400,
+            "Bad Request",
+            crate::tr!(
+                format!("无效的订阅 URL '{trimmed}'，请使用 http:// 或 https:// 开头"),
+                format!("invalid subscription URL '{trimmed}'; expected http:// or https://")
+            ),
+        ))
+    }
+}
+
+fn handle_show_sub(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let Some(target) = req.query.get("target").filter(|s| !s.trim().is_empty()) else {
+        return HttpResponse::err(400, "Bad Request", "missing query parameter 'target'");
+    };
+    let profiles = state.profile_manager.get_profiles();
+    let profile = match resolve_profile_or_404(&profiles, target) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let nodes = state.profile_manager.get_profile_nodes(&profile.id).unwrap_or_default();
+    let node_summaries: Vec<serde_json::Value> = nodes
+        .into_iter()
+        .map(|n| {
+            serde_json::json!({
+                "name": n.name,
+                "type": n.node_type,
+                "server": n.server,
+                "port": n.port,
+                "latency": n.latency,
+            })
+        })
+        .collect();
+    HttpResponse::ok(&serde_json::json!({
+        "profile": profile,
+        "nodes": node_summaries,
+    }))
+}
+
+async fn handle_add_remote_sub(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let body: SubAddRemoteRequest = match parse_json_body(&req.body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = validate_remote_url(&body.url) {
+        return resp;
+    }
+    match state
+        .add_remote_profile(body.name, body.url, body.interval_mins, body.user_agent.as_deref())
+        .await
+    {
+        Ok(item) => {
+            refresh_tray_if_available(state);
+            HttpResponse::ok(&item)
+        }
+        Err(err) => HttpResponse::err(400, "Bad Request", err),
+    }
+}
+
+async fn handle_add_local_sub(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let body: SubAddLocalRequest = match parse_json_body(&req.body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match state.add_local_profile(body.name, body.file_path).await {
+        Ok(item) => {
+            refresh_tray_if_available(state);
+            HttpResponse::ok(&item)
+        }
+        Err(err) => HttpResponse::err(400, "Bad Request", err),
+    }
+}
+
+async fn handle_edit_sub(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let body: SubEditRequest = match parse_json_body(&req.body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let profiles = state.profile_manager.get_profiles();
+    let existing = match resolve_profile_or_404(&profiles, &body.target) {
+        Ok(p) => p.clone(),
+        Err(resp) => return resp,
+    };
+    let name = body.name.unwrap_or_else(|| existing.name.clone());
+    let interval_mins = body.interval_mins.unwrap_or(existing.auto_update_interval_mins);
+    let url = body.url.or_else(|| existing.url.clone());
+    if let Some(u) = &url
+        && existing.profile_type == crate::models::ProfileType::Remote
+        && let Err(resp) = validate_remote_url(u)
+    {
+        return resp;
+    }
+    let user_agent = if body.clear_user_agent {
+        None
+    } else if body.user_agent.is_some() {
+        body.user_agent
+    } else {
+        existing.user_agent.clone()
+    };
+    match state
+        .edit_profile(&existing.id, name, url, interval_mins, user_agent.as_deref())
+        .await
+    {
+        Ok(item) => {
+            refresh_tray_if_available(state);
+            HttpResponse::ok(&item)
+        }
+        Err(err) => HttpResponse::err(400, "Bad Request", err),
+    }
+}
+
+async fn handle_set_sub_enabled(req: &HttpRequest, state: &AppState, enabled: bool) -> HttpResponse {
+    let body: SubTargetRequest = match parse_json_body(&req.body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let profiles = state.profile_manager.get_profiles();
+    let existing = match resolve_profile_or_404(&profiles, &body.target) {
+        Ok(p) => p.clone(),
+        Err(resp) => return resp,
+    };
+    match state.set_profile_enabled(&existing.id, enabled).await {
+        Ok(item) => {
+            refresh_tray_if_available(state);
+            HttpResponse::ok(&item)
+        }
+        Err(err) => HttpResponse::err(400, "Bad Request", err),
+    }
+}
+
+async fn handle_remove_sub(req: &HttpRequest, state: &AppState) -> HttpResponse {
+    let body: SubTargetRequest = match parse_json_body(&req.body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let profiles = state.profile_manager.get_profiles();
+    let existing = match resolve_profile_or_404(&profiles, &body.target) {
+        Ok(p) => p.clone(),
+        Err(resp) => return resp,
+    };
+    let app = state.app_handle.read().clone();
+    match state.delete_profile(&existing.id, app.as_ref()).await {
+        Ok(()) => {
+            refresh_tray_if_available(state);
+            HttpResponse::ok(&serde_json::json!({
+                "deleted": true,
+                "id": existing.id,
+                "name": existing.name,
+            }))
+        }
+        Err(err) => HttpResponse::err(400, "Bad Request", err),
+    }
+}
+
+async fn handle_auto_update_check(state: &AppState) -> HttpResponse {
+    let app = state.app_handle.read().clone();
+    let results = state.trigger_auto_update_check(app.as_ref()).await;
+    HttpResponse::ok(&results)
 }
 
 async fn handle_update_subs(req: &HttpRequest, state: &AppState) -> HttpResponse {
@@ -1561,6 +1799,99 @@ mod tests {
         // Shutdown removes ctl.json
         handle.shutdown();
         assert!(!ctl_path.exists());
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn ctl_server_sub_crud_and_errors() {
+        let temp_dir = std::env::temp_dir().join(format!("mhm-ctl-sub-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let yaml_path = temp_dir.join("sample.yaml");
+        std::fs::write(
+            &yaml_path,
+            "proxies:\n  - name: Test-HK\n    type: ss\n    server: 127.0.0.1\n    port: 8388\n    cipher: aes-128-gcm\n    password: demo\n",
+        )
+        .expect("write sample yaml");
+
+        let state = AppState::new(temp_dir.clone());
+        let mut handle = start_ctl_server(state).await.expect("start ctl server");
+        let port = handle.info.port;
+        let token = handle.info.token.clone();
+
+        let post = |path: &str, body: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        let get =
+            |path: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+
+        // Reject invalid remote URL
+        let bad_url = send_raw(
+            port,
+            &post("/v1/subs/add-remote", r#"{"name":"Bad","url":"ftp://example.com"}"#),
+        )
+        .await;
+        assert!(bad_url.starts_with("HTTP/1.1 400 Bad Request"));
+
+        // Reject missing local file
+        let missing_file = send_raw(
+            port,
+            &post(
+                "/v1/subs/add-local",
+                r#"{"name":"Miss","filePath":"Z:/nope/missing.yaml"}"#,
+            ),
+        )
+        .await;
+        assert!(missing_file.starts_with("HTTP/1.1 400 Bad Request"));
+
+        // Add local YAML subscription
+        let add_body = serde_json::json!({
+            "name": "LocalTest",
+            "filePath": yaml_path.to_string_lossy().to_string(),
+        })
+        .to_string();
+        let add_resp = send_raw(port, &post("/v1/subs/add-local", &add_body)).await;
+        assert!(add_resp.starts_with("HTTP/1.1 200 OK"), "add_resp: {add_resp}");
+        assert!(add_resp.contains("\"type\":\"local\""));
+        assert!(add_resp.contains("\"nodeCount\":1"));
+
+        // Show by name
+        let show_resp = send_raw(port, &get("/v1/subs/show?target=LocalTest")).await;
+        assert!(show_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(show_resp.contains("\"Test-HK\""));
+
+        // Edit name
+        let edit_resp = send_raw(
+            port,
+            &post("/v1/subs/edit", r#"{"target":"LocalTest","name":"LocalRenamed"}"#),
+        )
+        .await;
+        assert!(edit_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(edit_resp.contains("\"name\":\"LocalRenamed\""));
+
+        // Disable then enable
+        let dis_resp = send_raw(port, &post("/v1/subs/disable", r#"{"target":"LocalRenamed"}"#)).await;
+        assert!(dis_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(dis_resp.contains("\"enabled\":false"));
+        let en_resp = send_raw(port, &post("/v1/subs/enable", r#"{"target":"LocalRenamed"}"#)).await;
+        assert!(en_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(en_resp.contains("\"enabled\":true"));
+
+        // Auto-update status
+        let au_resp = send_raw(port, &get("/v1/subs/auto-update/status")).await;
+        assert!(au_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(au_resp.contains("\"totalManagedProfiles\":"));
+
+        // Remove existing then verify deleting non-existent returns 404
+        let rm_resp = send_raw(port, &post("/v1/subs/rm", r#"{"target":"LocalRenamed"}"#)).await;
+        assert!(rm_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(rm_resp.contains("\"deleted\":true"));
+        let rm_404 = send_raw(port, &post("/v1/subs/rm", r#"{"target":"LocalRenamed"}"#)).await;
+        assert!(rm_404.starts_with("HTTP/1.1 404 Not Found"));
+
+        handle.shutdown();
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

@@ -11,8 +11,8 @@ use crate::core::process_history::PortProcessHistoryStore;
 use crate::core::profile_manager::ProfileManager;
 use crate::error::AppResult;
 use crate::models::{
-    AppConfig, CoreStatus, EnvProxyStatus, PortMapping, PortProcessUsageItem, ResidentialProxyTestResult,
-    SystemProxyStatus, TunStatus,
+    AppConfig, AutoUpdateEventPayload, AutoUpdaterStatus, CoreStatus, DriftStatus, EnvProxyStatus, PortMapping,
+    PortProcessUsageItem, ProfileItem, ResidentialProxyTestResult, SystemProxyStatus, TunStatus,
 };
 use parking_lot::RwLock;
 use std::collections::{HashMap, HashSet};
@@ -1321,6 +1321,83 @@ impl AppState {
             });
         }
         Ok(true)
+    }
+
+    pub async fn add_remote_profile(
+        &self,
+        name: String,
+        url: String,
+        interval_mins: u32,
+        user_agent: Option<&str>,
+    ) -> Result<ProfileItem, String> {
+        let fallback_ua = self.resolve_subscription_user_agent(None);
+        let item = self
+            .profile_manager
+            .add_remote_profile(name, url, interval_mins, user_agent, &fallback_ua)
+            .await
+            .map_err(|err| err.to_string())?;
+        let _ = self.sync_runtime_config().await;
+        Ok(item)
+    }
+
+    pub async fn add_local_profile(&self, name: String, file_path: String) -> Result<ProfileItem, String> {
+        let item = self
+            .profile_manager
+            .add_local_profile(name, file_path)
+            .map_err(|err| err.to_string())?;
+        let _ = self.sync_runtime_config().await;
+        Ok(item)
+    }
+
+    pub async fn edit_profile(
+        &self,
+        id: &str,
+        name: String,
+        url: Option<String>,
+        interval_mins: u32,
+        user_agent: Option<&str>,
+    ) -> Result<ProfileItem, String> {
+        let item = self
+            .profile_manager
+            .edit_profile(id, name, url, interval_mins, user_agent)
+            .map_err(|err| err.to_string())?;
+        let _ = self.sync_runtime_config().await;
+        Ok(item)
+    }
+
+    pub async fn set_profile_enabled(&self, id: &str, enabled: bool) -> Result<ProfileItem, String> {
+        let item = self
+            .profile_manager
+            .set_profile_enabled(id, enabled)
+            .map_err(|err| err.to_string())?;
+        let _ = self.sync_runtime_config().await;
+        Ok(item)
+    }
+
+    pub async fn delete_profile(&self, id: &str, app_handle: Option<&tauri::AppHandle>) -> Result<(), String> {
+        self.profile_manager.delete_profile(id).map_err(|err| err.to_string())?;
+        let _ = self.sync_runtime_config().await;
+
+        let mappings = self.port_router.get_port_mappings();
+        let residential_proxies = self.config.read().residential_proxies.clone();
+        let drift_reports =
+            crate::core::drift_guard::DriftGuard::check_all(&mappings, &self.profile_manager, &residential_proxies);
+        let has_drift = drift_reports.iter().any(|r| r.status != DriftStatus::Healthy);
+        if has_drift && let Some(app) = app_handle {
+            let _ = app.emit("node-drift-detected", &drift_reports);
+        }
+        Ok(())
+    }
+
+    pub fn get_auto_updater_status(&self) -> AutoUpdaterStatus {
+        self.auto_updater.get_status(self)
+    }
+
+    pub async fn trigger_auto_update_check(
+        &self,
+        app_handle: Option<&tauri::AppHandle>,
+    ) -> Vec<AutoUpdateEventPayload> {
+        AutoUpdater::check_and_update_eligible_profiles(app_handle, self).await
     }
 }
 

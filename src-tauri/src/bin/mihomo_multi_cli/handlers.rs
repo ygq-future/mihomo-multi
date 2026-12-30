@@ -1,4 +1,4 @@
-use crate::args::{Cli, Commands, CoreAction, NetAction, NodeAction, SubAction, TestAction};
+use crate::args::{AutoUpdateAction, Cli, Commands, CoreAction, NetAction, NodeAction, SubAction, TestAction};
 use crate::client::{APP_DISPLAY_NAME, CtlClient};
 use crate::format::{
     Palette, clean_node_name, copy_to_clipboard, format_expire_time, format_relative_time, format_remaining_traffic,
@@ -217,6 +217,157 @@ pub fn render_info_lines(data: &Value, lang: Lang, palette: Palette) -> Vec<Stri
         }
     }
     lines
+}
+
+fn short_profile_id(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
+fn format_interval_mins(mins: u64, lang: Lang) -> String {
+    if mins == 0 {
+        return "-".to_string();
+    }
+    if mins.is_multiple_of(1440) {
+        let d = mins / 1440;
+        return match lang {
+            Lang::Zh => format!("{d} 天"),
+            Lang::En => format!("{d}d"),
+        };
+    }
+    if mins.is_multiple_of(60) {
+        let h = mins / 60;
+        return match lang {
+            Lang::Zh => format!("{h} 小时"),
+            Lang::En => format!("{h}h"),
+        };
+    }
+    match lang {
+        Lang::Zh => format!("{mins} 分钟"),
+        Lang::En => format!("{mins}m"),
+    }
+}
+
+pub fn render_sub_detail_lines(data: &Value, now_secs: i64, lang: Lang, palette: Palette) -> Vec<String> {
+    let profile = &data["profile"];
+    let info = profile.get("subscriptionInfo");
+    let p_type = profile["type"].as_str().unwrap_or("-");
+    let enabled = profile["enabled"].as_bool().unwrap_or(false);
+    let interval = profile["autoUpdateIntervalMins"].as_u64().unwrap_or(0);
+    let ua = profile["userAgent"].as_str().filter(|s| !s.is_empty()).unwrap_or("-");
+    let updated = format_relative_time(profile["lastUpdatedAt"].as_u64(), now_secs, lang);
+
+    let mut lines = vec![
+        format!(
+            "{} {}",
+            palette.bold_cyan(profile["name"].as_str().unwrap_or("-")),
+            palette.state_badge(enabled)
+        ),
+        format!(
+            "{}{}",
+            pad_kv_label("ID:", palette),
+            palette.dim(profile["id"].as_str().unwrap_or("-"))
+        ),
+        format!("{}{p_type}", pad_kv_label(lang.tr("类型:", "Type:"), palette)),
+    ];
+    if let Some(url) = profile["url"].as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!("{}{}", pad_kv_label("URL:", palette), palette.cyan(url)));
+    }
+    lines.push(format!(
+        "{}{}",
+        pad_kv_label(lang.tr("文件路径:", "File:"), palette),
+        palette.dim(profile["filePath"].as_str().unwrap_or("-"))
+    ));
+    lines.push(format!(
+        "{}{}",
+        pad_kv_label(lang.tr("节点数量:", "Nodes:"), palette),
+        palette.cyan(&profile["nodeCount"].as_u64().unwrap_or(0).to_string())
+    ));
+    if p_type == "remote" {
+        lines.push(format!(
+            "{}{}",
+            pad_kv_label(lang.tr("更新间隔:", "Interval:"), palette),
+            format_interval_mins(interval, lang)
+        ));
+        lines.push(format!("{}{}", pad_kv_label("User-Agent:", palette), palette.dim(ua)));
+    }
+    lines.push(format!(
+        "{}{}",
+        pad_kv_label(lang.tr("剩余流量:", "Remaining:"), palette),
+        format_remaining_traffic(info, palette)
+    ));
+    lines.push(format!(
+        "{}{}",
+        pad_kv_label(lang.tr("到期时间:", "Expire:"), palette),
+        format_expire_time(info, now_secs, lang, palette)
+    ));
+    lines.push(format!(
+        "{}{}",
+        pad_kv_label(lang.tr("最近更新:", "Updated:"), palette),
+        palette.dim(&updated)
+    ));
+
+    if let Some(nodes) = data["nodes"].as_array()
+        && !nodes.is_empty()
+    {
+        lines.push(format!(
+            "\n{} ({})",
+            palette.bold(lang.tr("节点列表", "Nodes")),
+            nodes.len()
+        ));
+        for (idx, n) in nodes.iter().enumerate() {
+            let name = clean_node_name(n["name"].as_str().unwrap_or("-"));
+            let n_type = n["type"].as_str().unwrap_or("-");
+            let latency = match n["latency"].as_u64() {
+                Some(ms) if ms > 0 => palette.delay_badge(Some(ms), "-"),
+                _ => palette.dim("-"),
+            };
+            lines.push(format!(
+                "  {:>3}. {name}  {}  {latency}",
+                idx + 1,
+                palette.dim(&format!("[{n_type}]"))
+            ));
+        }
+    }
+    lines
+}
+
+pub fn render_auto_updater_status_lines(data: &Value, now_secs: i64, lang: Lang, palette: Palette) -> Vec<String> {
+    let running = data["running"].as_bool().unwrap_or(false);
+    let enabled = data["autoUpdateEnabled"].as_bool().unwrap_or(false);
+    let run_badge = if running {
+        palette.bold_green(&format!("● {}", lang.tr("运行中", "running")))
+    } else {
+        palette.bold_red(&format!("○ {}", lang.tr("已停止", "stopped")))
+    };
+    let check_secs = data["checkIntervalSecs"].as_u64().unwrap_or(0);
+    let last_check = format_relative_time(data["lastCheckTimestamp"].as_u64(), now_secs, lang);
+    vec![
+        format!("{}{run_badge}", pad_kv_label(lang.tr("运行状态:", "Running:"), palette)),
+        format!(
+            "{}{}",
+            pad_kv_label(lang.tr("自动更新:", "Enabled:"), palette),
+            palette.state_badge(enabled)
+        ),
+        format!(
+            "{}{check_secs}s",
+            pad_kv_label(lang.tr("检查间隔:", "Interval:"), palette)
+        ),
+        format!(
+            "{}{}",
+            pad_kv_label(lang.tr("上次检查:", "Last Check:"), palette),
+            palette.dim(&last_check)
+        ),
+        format!(
+            "{}{}",
+            pad_kv_label(lang.tr("托管订阅:", "Managed:"), palette),
+            palette.cyan(&data["totalManagedProfiles"].as_u64().unwrap_or(0).to_string())
+        ),
+        format!(
+            "{}{}",
+            pad_kv_label(lang.tr("到期候选:", "Eligible:"), palette),
+            palette.cyan(&data["eligibleProfilesCount"].as_u64().unwrap_or(0).to_string())
+        ),
+    ]
 }
 
 pub fn render_status_lines(data: &Value, lang: Lang, palette: Palette) -> Vec<String> {
@@ -565,29 +716,240 @@ pub fn run_ctl_command(
                 }
                 let items = data.as_array().cloned().unwrap_or_default();
                 if items.is_empty() {
-                    println!("{}", palette.yellow("No subscriptions configured."));
+                    println!(
+                        "{}",
+                        palette.yellow(lang.tr("尚未配置任何订阅。", "No subscriptions configured."))
+                    );
                     return Ok(());
                 }
                 let now_secs = chrono::Utc::now().timestamp();
                 let rows: Vec<Vec<String>> = items
                     .iter()
                     .map(|p| {
+                        let id = palette.dim(short_profile_id(p["id"].as_str().unwrap_or("-")));
                         let name = palette.bold(p["name"].as_str().unwrap_or("-"));
+                        let p_type = p["type"].as_str().unwrap_or("-");
                         let state = palette.state_badge(p["enabled"].as_bool().unwrap_or(false));
                         let count = palette.cyan(&p["nodeCount"].as_u64().unwrap_or(0).to_string());
+                        let interval = if p_type == "remote" {
+                            format_interval_mins(p["autoUpdateIntervalMins"].as_u64().unwrap_or(0), lang)
+                        } else {
+                            palette.dim("-")
+                        };
+                        let ua = p["userAgent"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .map(|s| palette.cyan(s))
+                            .unwrap_or_else(|| palette.dim("-"));
                         let info = p.get("subscriptionInfo");
                         let remaining = format_remaining_traffic(info, palette);
                         let expire = format_expire_time(info, now_secs, lang, palette);
                         let updated = palette.dim(&format_relative_time(p["lastUpdatedAt"].as_u64(), now_secs, lang));
-                        vec![name, state, count, remaining, expire, updated]
+                        vec![
+                            id,
+                            name,
+                            p_type.to_string(),
+                            state,
+                            count,
+                            interval,
+                            ua,
+                            remaining,
+                            expire,
+                            updated,
+                        ]
                     })
                     .collect();
                 print_table(
-                    &["NAME", "STATE", "NODES", "REMAINING", "EXPIRE", "UPDATED"],
+                    &[
+                        "ID",
+                        "NAME",
+                        "TYPE",
+                        "STATE",
+                        "NODES",
+                        "INTERVAL",
+                        "UA",
+                        "REMAINING",
+                        "EXPIRE",
+                        "UPDATED",
+                    ],
                     &rows,
                     palette,
                 );
             }
+            SubAction::Show { target } => {
+                let path = format!("/v1/subs/show?target={}", urlencoding::encode(&target));
+                let data = client.get(&path)?;
+                if cli.json {
+                    print_json(&data);
+                    return Ok(());
+                }
+                let now_secs = chrono::Utc::now().timestamp();
+                for line in render_sub_detail_lines(&data, now_secs, lang, palette) {
+                    println!("{line}");
+                }
+            }
+            SubAction::AddRemote {
+                name,
+                url,
+                interval_mins,
+                user_agent,
+            } => {
+                let data = client.post(
+                    "/v1/subs/add-remote",
+                    &json!({
+                        "name": name,
+                        "url": url,
+                        "intervalMins": interval_mins,
+                        "userAgent": user_agent,
+                    }),
+                    Duration::from_secs(60),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!(
+                        "{} {} {} ({} {})",
+                        palette.bold_green("✓"),
+                        lang.tr("已新增远程订阅:", "Added remote subscription:"),
+                        palette.bold_cyan(data["name"].as_str().unwrap_or(&name)),
+                        data["nodeCount"].as_u64().unwrap_or(0),
+                        lang.tr("个节点", "nodes"),
+                    );
+                }
+            }
+            SubAction::AddLocal { name, file } => {
+                let abs_path = std::path::absolute(&file)
+                    .map_err(|e| format!("failed to resolve path {}: {e}", file.display()))?;
+                let data = client.post(
+                    "/v1/subs/add-local",
+                    &json!({
+                        "name": name,
+                        "filePath": abs_path.to_string_lossy().to_string(),
+                    }),
+                    Duration::from_secs(30),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!(
+                        "{} {} {} ({} {})",
+                        palette.bold_green("✓"),
+                        lang.tr("已新增本地订阅:", "Added local subscription:"),
+                        palette.bold_cyan(data["name"].as_str().unwrap_or(&name)),
+                        data["nodeCount"].as_u64().unwrap_or(0),
+                        lang.tr("个节点", "nodes"),
+                    );
+                }
+            }
+            SubAction::Edit {
+                target,
+                name,
+                url,
+                interval_mins,
+                user_agent,
+                clear_user_agent,
+            } => {
+                let data = client.post(
+                    "/v1/subs/edit",
+                    &json!({
+                        "target": target,
+                        "name": name,
+                        "url": url,
+                        "intervalMins": interval_mins,
+                        "userAgent": user_agent,
+                        "clearUserAgent": clear_user_agent,
+                    }),
+                    Duration::from_secs(30),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!(
+                        "{} {} {}",
+                        palette.bold_green("✓"),
+                        lang.tr("已更新订阅:", "Updated subscription:"),
+                        palette.bold_cyan(data["name"].as_str().unwrap_or("-")),
+                    );
+                }
+            }
+            SubAction::Enable { target } => {
+                let data = client.post("/v1/subs/enable", &json!({ "target": target }), Duration::from_secs(30))?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!(
+                        "{} {} {}",
+                        palette.bold_green("✓"),
+                        palette.bold_cyan(data["name"].as_str().unwrap_or(&target)),
+                        palette.bold_green(lang.tr("已启用", "enabled")),
+                    );
+                }
+            }
+            SubAction::Disable { target } => {
+                let data = client.post(
+                    "/v1/subs/disable",
+                    &json!({ "target": target }),
+                    Duration::from_secs(30),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!(
+                        "{} {} {}",
+                        palette.bold_green("✓"),
+                        palette.bold_cyan(data["name"].as_str().unwrap_or(&target)),
+                        palette.yellow(lang.tr("已停用", "disabled")),
+                    );
+                }
+            }
+            SubAction::Rm { target } => {
+                let data = client.post("/v1/subs/rm", &json!({ "target": target }), Duration::from_secs(30))?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!(
+                        "{} {} {}",
+                        palette.bold_green("✓"),
+                        lang.tr("已删除订阅:", "Removed subscription:"),
+                        palette.bold_cyan(data["name"].as_str().unwrap_or(&target)),
+                    );
+                }
+            }
+            SubAction::AutoUpdate { action } => match action {
+                AutoUpdateAction::Status => {
+                    let data = client.get("/v1/subs/auto-update/status")?;
+                    if cli.json {
+                        print_json(&data);
+                    } else {
+                        let now_secs = chrono::Utc::now().timestamp();
+                        for line in render_auto_updater_status_lines(&data, now_secs, lang, palette) {
+                            println!("{line}");
+                        }
+                    }
+                }
+                AutoUpdateAction::Check => {
+                    let data = client.post("/v1/subs/auto-update/check", &json!({}), Duration::from_secs(60))?;
+                    if cli.json {
+                        print_json(&data);
+                    } else {
+                        let results = data.as_array().cloned().unwrap_or_default();
+                        if results.is_empty() {
+                            println!(
+                                "{} {}",
+                                palette.bold_green("✓"),
+                                lang.tr("暂无到期需要更新的订阅。", "No subscriptions due for auto-update."),
+                            );
+                        } else {
+                            println!(
+                                "{} {} {}",
+                                palette.bold_green("✓"),
+                                lang.tr("已触发检查，处理订阅数:", "Auto-update check complete; processed:"),
+                                palette.bold_cyan(&results.len().to_string()),
+                            );
+                        }
+                    }
+                }
+            },
             SubAction::Update { target, all } => {
                 let data = client.post(
                     "/v1/subs/update",

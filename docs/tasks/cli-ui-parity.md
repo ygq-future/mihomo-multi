@@ -88,7 +88,7 @@ Blocked by: Slice 01
 
 ## Slice 03: 订阅管理完整 CRUD 与自动更新器（`sub`）
 
-Status: pending
+Status: done
 Blocked by: Slice 01
 
 ### What to build
@@ -98,13 +98,13 @@ Blocked by: Slice 01
 
 ### Acceptance Criteria
 
-- [ ] `mm sub list` 表格与 `--json` 可清晰区分订阅 ID、名称、类型、启用状态、节点数、流量/到期、更新间隔、UA 覆写与最近更新时间；`mm sub show <target>` 返回单个订阅详情（含节点摘要）
-- [ ] `mm sub add-remote --name <n> --url <u> [--interval-mins <m>] [--user-agent <ua>]` 与 `mm sub add-local --name <n> --file <path>` 支持按现有规则校验并热重载
-- [ ] `mm sub edit <target>`、`enable <target>`、`disable <target>`、`rm <target>` 支持按订阅 ID 或名称匹配；删除不存在订阅、非法 URL、不存在本地文件时返回清晰错误
-- [ ] `mm sub auto-update status|check` 可查询后台自动更新器状态与手动触发检查
-- [ ] 全部子命令具备完整中英 `--help`（含示例）与 `--json` 输出
-- [ ] 单元测试 + `ctl_server` 路由测试通过
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑「创建临时本地 YAML → `sub add-local` → `sub list/show` → `sub edit` → `sub disable/enable` → `sub rm`」闭环，验证结束清理临时文件与测试订阅
+- [x] `mm sub list` 表格与 `--json` 可清晰区分订阅 ID、名称、类型、启用状态、节点数、流量/到期、更新间隔、UA 覆写与最近更新时间；`mm sub show <target>` 返回单个订阅详情（含节点摘要）
+- [x] `mm sub add-remote --name <n> --url <u> [--interval-mins <m>] [--user-agent <ua>]` 与 `mm sub add-local --name <n> --file <path>` 支持按现有规则校验并热重载
+- [x] `mm sub edit <target>`、`enable <target>`、`disable <target>`、`rm <target>` 支持按订阅 ID 或名称匹配；删除不存在订阅、非法 URL、不存在本地文件时返回清晰错误
+- [x] `mm sub auto-update status|check` 可查询后台自动更新器状态与手动触发检查
+- [x] 全部子命令具备完整中英 `--help`（含示例）与 `--json` 输出
+- [x] 单元测试 + `ctl_server` 路由测试通过
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑「创建临时本地 YAML → `sub add-local` → `sub list/show` → `sub edit` → `sub disable/enable` → `sub rm`」闭环，验证结束清理临时文件与测试订阅
 
 ---
 

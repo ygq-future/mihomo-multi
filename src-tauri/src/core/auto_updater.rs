@@ -78,7 +78,7 @@ impl AutoUpdater {
 
                 let now = current_unix_timestamp();
                 last_check.store(now, Ordering::Relaxed);
-                let _ = Self::check_and_update_eligible_profiles(&app_handle, &app_state).await;
+                let _ = Self::check_and_update_eligible_profiles(Some(&app_handle), &app_state).await;
             }
 
             info!("Background profile auto-updater service stopped");
@@ -109,7 +109,7 @@ impl AutoUpdater {
 
     /// Checks all eligible remote subscriptions and updates any that have reached their update interval.
     pub async fn check_and_update_eligible_profiles(
-        app_handle: &AppHandle,
+        app_handle: Option<&AppHandle>,
         app_state: &AppState,
     ) -> Vec<AutoUpdateEventPayload> {
         let profiles = app_state.profile_manager.get_profiles();
@@ -184,10 +184,11 @@ impl AutoUpdater {
                             error: None,
                         };
 
-                        let _ = app_handle.emit("profile-auto-updated", &payload);
-
-                        if drifted_count > 0 {
-                            let _ = app_handle.emit("node-drift-detected", &drift_reports);
+                        if let Some(handle) = app_handle {
+                            let _ = handle.emit("profile-auto-updated", &payload);
+                            if drifted_count > 0 {
+                                let _ = handle.emit("node-drift-detected", &drift_reports);
+                            }
                         }
 
                         info!(
@@ -222,7 +223,9 @@ impl AutoUpdater {
                             error: Some(err.to_string()),
                         };
 
-                        let _ = app_handle.emit("profile-update-failed", &payload);
+                        if let Some(handle) = app_handle {
+                            let _ = handle.emit("profile-update-failed", &payload);
+                        }
                         results.push(payload);
                     }
                 }

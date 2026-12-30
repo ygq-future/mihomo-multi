@@ -79,7 +79,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use args::{CoreAction, NetAction, SubAction, TestAction};
+    use args::{AutoUpdateAction, CoreAction, NetAction, SubAction, TestAction};
     use clap::Parser;
     use client::{
         APP_BIN_NAME, APP_IDENTIFIER, CTL_FILE_NAME, DEFAULT_START_TIMEOUT_SECS, DEV_APP_IDENTIFIER,
@@ -90,8 +90,8 @@ mod tests {
         format_traffic_bytes,
     };
     use handlers::{
-        parse_proxy_toggle_target, render_core_status_lines, render_info_lines, render_net_status_lines,
-        render_status_lines,
+        parse_proxy_toggle_target, render_auto_updater_status_lines, render_core_status_lines, render_info_lines,
+        render_net_status_lines, render_status_lines, render_sub_detail_lines,
     };
     use help::Lang;
     use lifecycle::{find_dev_workspace_root_from, is_dev_workspace_root, resolve_app_executable_from};
@@ -724,5 +724,166 @@ mod tests {
 
         let admin_cmd = cmd.find_subcommand("restart-admin").expect("restart-admin subcommand");
         assert!(admin_cmd.get_about().unwrap().to_string().contains("管理员"));
+    }
+
+    #[test]
+    fn parses_slice_03_sub_commands_and_renders_output() {
+        assert!(matches!(
+            &Cli::try_parse_from(["mm", "sub", "show", "Work"]).expect("parse sub show").command,
+            Commands::Sub { action: SubAction::Show { target } } if target == "Work"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "mm",
+                "sub",
+                "add-remote",
+                "--name",
+                "Work",
+                "--url",
+                "https://example.com/sub.yaml",
+                "--interval-mins",
+                "60",
+                "--user-agent",
+                "clash.meta"
+            ])
+            .expect("parse sub add-remote")
+            .command,
+            Commands::Sub {
+                action: SubAction::AddRemote { interval_mins: 60, .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sub", "add-local", "--name", "Local", "--file", "./a.yaml"])
+                .expect("parse sub add-local")
+                .command,
+            Commands::Sub {
+                action: SubAction::AddLocal { .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sub", "edit", "Local", "--clear-user-agent"])
+                .expect("parse sub edit")
+                .command,
+            Commands::Sub {
+                action: SubAction::Edit {
+                    clear_user_agent: true,
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sub", "enable", "Local"])
+                .expect("parse sub enable")
+                .command,
+            Commands::Sub {
+                action: SubAction::Enable { .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sub", "disable", "Local"])
+                .expect("parse sub disable")
+                .command,
+            Commands::Sub {
+                action: SubAction::Disable { .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sub", "rm", "Local"])
+                .expect("parse sub rm")
+                .command,
+            Commands::Sub {
+                action: SubAction::Rm { .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sub", "auto-update", "status"])
+                .expect("parse auto-update status")
+                .command,
+            Commands::Sub {
+                action: SubAction::AutoUpdate {
+                    action: AutoUpdateAction::Status
+                }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sub", "auto-update", "check"])
+                .expect("parse auto-update check")
+                .command,
+            Commands::Sub {
+                action: SubAction::AutoUpdate {
+                    action: AutoUpdateAction::Check
+                }
+            }
+        ));
+
+        let plain = Palette::with_enabled(false);
+        let now = 1_767_052_800_i64;
+        let detail = json!({
+            "profile": {
+                "id": "12345678-abcd",
+                "name": "DemoSub",
+                "type": "remote",
+                "url": "https://example.com/sub.yaml",
+                "filePath": "C:/data/profiles/demo.yaml",
+                "autoUpdateIntervalMins": 60,
+                "lastUpdatedAt": (now - 120) as u64,
+                "nodeCount": 1,
+                "userAgent": "clash.meta",
+                "enabled": true
+            },
+            "nodes": [
+                { "name": "HK-01", "type": "ss", "server": "1.2.3.4", "port": 443, "latency": 42 }
+            ]
+        });
+        let detail_out = render_sub_detail_lines(&detail, now, Lang::Zh, plain).join("\n");
+        assert!(detail_out.contains("DemoSub"));
+        assert!(detail_out.contains("1 小时"));
+        assert!(detail_out.contains("clash.meta"));
+        assert!(detail_out.contains("HK-01"));
+        assert!(detail_out.contains("42ms"));
+
+        let au = json!({
+            "running": true,
+            "autoUpdateEnabled": true,
+            "checkIntervalSecs": 300,
+            "lastCheckTimestamp": (now - 30) as u64,
+            "totalManagedProfiles": 2,
+            "eligibleProfilesCount": 1
+        });
+        let au_out = render_auto_updater_status_lines(&au, now, Lang::En, plain).join("\n");
+        assert!(au_out.contains("running"));
+        assert!(au_out.contains("300s"));
+        assert!(au_out.contains("just now"));
+
+        let cmd = localize_command(Cli::command(), Lang::Zh);
+        let sub_cmd = cmd.find_subcommand("sub").expect("sub cmd");
+        assert!(
+            sub_cmd
+                .find_subcommand("show")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("详情")
+        );
+        assert!(
+            sub_cmd
+                .find_subcommand("add-remote")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("远程")
+        );
+        let au_cmd = sub_cmd.find_subcommand("auto-update").expect("auto-update cmd");
+        assert!(
+            au_cmd
+                .find_subcommand("check")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("检查")
+        );
     }
 }

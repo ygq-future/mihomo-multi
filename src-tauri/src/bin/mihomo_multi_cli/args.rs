@@ -100,7 +100,10 @@ pub enum Commands {
         port: u16,
     },
 
-    /// Subscription queries and updates
+    /// Manage subscriptions (list, show, add, edit, enable/disable, rm, update, auto-update)
+    #[command(
+        after_help = "Examples:\n  mm sub list\n  mm sub show MySub\n  mm sub add-remote --name MySub --url https://example.com/sub.yaml --interval-mins 60\n  mm sub add-local --name Local --file ./nodes.yaml\n  mm sub auto-update status"
+    )]
     Sub {
         #[command(subcommand)]
         action: SubAction,
@@ -225,9 +228,96 @@ pub enum NetAction {
 
 #[derive(Subcommand, Debug)]
 pub enum SubAction {
-    /// List all subscriptions
+    /// List all subscriptions with ID, type, interval, UA, traffic, and expiry
     #[command(visible_alias = "ls")]
     List,
+
+    /// Show detailed info and node summary for a single subscription
+    #[command(after_help = "Examples:\n  mm sub show MySub\n  mm sub show MySub --json")]
+    Show {
+        /// Subscription ID, ID prefix (>=6 chars), or name
+        target: String,
+    },
+
+    /// Add a remote HTTP/HTTPS subscription and hot-reload
+    #[command(
+        after_help = "Examples:\n  mm sub add-remote --name Work --url https://example.com/sub.yaml\n  mm sub add-remote --name Work --url https://example.com/sub.yaml --interval-mins 60 --user-agent clash.meta"
+    )]
+    AddRemote {
+        /// Display name for the subscription
+        #[arg(long)]
+        name: String,
+        /// Remote subscription URL (http:// or https://)
+        #[arg(long)]
+        url: String,
+        /// Auto-update interval in minutes (0 disables auto-update)
+        #[arg(long, default_value_t = 0)]
+        interval_mins: u32,
+        /// Optional custom User-Agent override
+        #[arg(long)]
+        user_agent: Option<String>,
+    },
+
+    /// Add a local YAML subscription file and hot-reload
+    #[command(after_help = "Examples:\n  mm sub add-local --name Local --file ./my-nodes.yaml")]
+    AddLocal {
+        /// Display name for the subscription
+        #[arg(long)]
+        name: String,
+        /// Path to the local Mihomo/Clash YAML file
+        #[arg(long)]
+        file: PathBuf,
+    },
+
+    /// Edit subscription name, URL, auto-update interval, or User-Agent override
+    #[command(
+        after_help = "Examples:\n  mm sub edit MySub --name NewName\n  mm sub edit MySub --interval-mins 120 --clear-user-agent"
+    )]
+    Edit {
+        /// Subscription ID, ID prefix (>=6 chars), or name
+        target: String,
+        /// New display name
+        #[arg(long)]
+        name: Option<String>,
+        /// New remote URL (remote subscriptions only)
+        #[arg(long)]
+        url: Option<String>,
+        /// New auto-update interval in minutes (0 disables auto-update)
+        #[arg(long)]
+        interval_mins: Option<u32>,
+        /// New custom User-Agent override (remote subscriptions only)
+        #[arg(long, conflicts_with = "clear_user_agent")]
+        user_agent: Option<String>,
+        /// Clear custom User-Agent override and revert to global default
+        #[arg(long, conflicts_with = "user_agent")]
+        clear_user_agent: bool,
+    },
+
+    /// Enable a subscription and hot-reload
+    Enable {
+        /// Subscription ID, ID prefix (>=6 chars), or name
+        target: String,
+    },
+
+    /// Disable a subscription and hot-reload
+    Disable {
+        /// Subscription ID, ID prefix (>=6 chars), or name
+        target: String,
+    },
+
+    /// Delete a subscription and hot-reload
+    #[command(visible_alias = "delete")]
+    Rm {
+        /// Subscription ID, ID prefix (>=6 chars), or name
+        target: String,
+    },
+
+    /// Inspect or trigger the background subscription auto-updater
+    #[command(after_help = "Examples:\n  mm sub auto-update status\n  mm sub auto-update check")]
+    AutoUpdate {
+        #[command(subcommand)]
+        action: AutoUpdateAction,
+    },
 
     /// Refresh a specific subscription or all enabled subscriptions
     Update {
@@ -237,6 +327,15 @@ pub enum SubAction {
         #[arg(long)]
         all: bool,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AutoUpdateAction {
+    /// Show background auto-updater running state and eligible profile count
+    Status,
+
+    /// Trigger an immediate eligibility check and update due subscriptions
+    Check,
 }
 
 #[derive(Subcommand, Debug)]

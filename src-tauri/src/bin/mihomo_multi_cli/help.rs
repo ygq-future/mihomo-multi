@@ -107,7 +107,7 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
             "list" => Some("列出所有已配置的端口监听"),
             "enable" => Some("启用指定端口监听并热重载 Mihomo"),
             "disable" => Some("停用指定端口监听并热重载 Mihomo"),
-            "sub" => Some("订阅查询与更新"),
+            "sub" => Some("管理订阅（列表、详情、新增、编辑、启停、删除、更新与自动更新器）"),
             "node" => Some("代理节点查询"),
             "test" => Some("对单个节点、订阅或端口映射进行延迟测速"),
             "sysproxy" => Some("查看、启用或关闭系统代理"),
@@ -131,6 +131,22 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
             ("stop", "timeout") => Some("等待主程序退出的最大秒数（默认 10 秒）"),
             ("enable", "port") => Some("要启用的监听端口号"),
             ("disable", "port") => Some("要停用的监听端口号"),
+            ("sub show", "target") => Some("订阅 ID、ID 前缀（≥6 位）或名称"),
+            ("sub add-remote", "name") => Some("订阅显示名称"),
+            ("sub add-remote", "url") => Some("远程订阅 URL（http:// 或 https://）"),
+            ("sub add-remote", "interval_mins") => Some("自动更新间隔（分钟，0 表示关闭自动更新）"),
+            ("sub add-remote", "user_agent") => Some("可选的自定义 User-Agent 覆写"),
+            ("sub add-local", "name") => Some("订阅显示名称"),
+            ("sub add-local", "file") => Some("本地 Mihomo/Clash YAML 文件路径"),
+            ("sub edit", "target") => Some("订阅 ID、ID 前缀（≥6 位）或名称"),
+            ("sub edit", "name") => Some("新的订阅名称"),
+            ("sub edit", "url") => Some("新的远程订阅 URL（仅远程订阅）"),
+            ("sub edit", "interval_mins") => Some("新的自动更新间隔（分钟，0 表示关闭）"),
+            ("sub edit", "user_agent") => Some("新的自定义 User-Agent 覆写（仅远程订阅）"),
+            ("sub edit", "clear_user_agent") => Some("清除自定义 User-Agent，恢复使用全局默认"),
+            ("sub enable", "target") => Some("订阅 ID、ID 前缀（≥6 位）或名称"),
+            ("sub disable", "target") => Some("订阅 ID、ID 前缀（≥6 位）或名称"),
+            ("sub rm", "target") => Some("订阅 ID、ID 前缀（≥6 位）或名称"),
             ("sub update", "target") => Some("订阅名称或 ID（省略或传入 --all 则更新全部已启用订阅）"),
             ("sub update", "all") => Some("更新全部已启用的远程订阅"),
             ("node list", "sub") => Some("可选订阅名称或 ID 过滤（支持模糊匹配）"),
@@ -178,6 +194,18 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
 
     let sub_after_help = |name: &str| -> Option<&'static str> {
         match name {
+            "sub" => Some(
+                "示例:\n  mm sub list\n  mm sub show MySub\n  mm sub add-remote --name MySub --url https://example.com/sub.yaml --interval-mins 60\n  mm sub add-local --name Local --file ./nodes.yaml\n  mm sub auto-update status",
+            ),
+            "sub show" => Some("示例:\n  mm sub show MySub\n  mm sub show MySub --json"),
+            "sub add-remote" => Some(
+                "示例:\n  mm sub add-remote --name Work --url https://example.com/sub.yaml\n  mm sub add-remote --name Work --url https://example.com/sub.yaml --interval-mins 60 --user-agent clash.meta",
+            ),
+            "sub add-local" => Some("示例:\n  mm sub add-local --name Local --file ./my-nodes.yaml"),
+            "sub edit" => Some(
+                "示例:\n  mm sub edit MySub --name NewName\n  mm sub edit MySub --interval-mins 120 --clear-user-agent",
+            ),
+            "sub auto-update" => Some("示例:\n  mm sub auto-update status\n  mm sub auto-update check"),
             "core" => Some(
                 "示例:\n  mm core status\n  mm core start\n  mm core stop\n  mm core restart\n  mm core status --json",
             ),
@@ -196,7 +224,17 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
             ("core", "restart") => Some("重启 Mihomo 内核并重新同步运行时配置"),
             ("net", "status") => Some("查看当前缓存的宿主机网络连通状态"),
             ("net", "check") => Some("立即重新探测宿主机网络连通状态"),
-            ("sub", "list") => Some("列出所有订阅"),
+            ("sub", "list") => Some("列出所有订阅（含 ID、类型、间隔、UA、流量与到期）"),
+            ("sub", "show") => Some("查看单个订阅详情与节点摘要"),
+            ("sub", "add-remote") => Some("新增远程 HTTP/HTTPS 订阅并热重载"),
+            ("sub", "add-local") => Some("新增本地 YAML 订阅并热重载"),
+            ("sub", "edit") => Some("编辑订阅名称、URL、更新间隔或 User-Agent 覆写"),
+            ("sub", "enable") => Some("启用订阅并热重载"),
+            ("sub", "disable") => Some("停用订阅并热重载"),
+            ("sub", "rm") => Some("删除订阅并热重载"),
+            ("sub", "auto-update") => Some("查看或手动触发后台订阅自动更新器"),
+            ("sub auto-update", "status") => Some("查看后台自动更新器运行状态与符合条件的订阅数"),
+            ("sub auto-update", "check") => Some("立即检查并更新到期订阅"),
             ("sub", "update") => Some("更新指定订阅或全部已启用订阅"),
             ("node", "list") => Some("列出所有节点，可按订阅与关键字筛选"),
             ("test", "node") => Some("测试单个节点延迟"),
@@ -228,9 +266,28 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
                     if let Some(ca) = child_about {
                         child = child.about(ca);
                     }
+                    if let Some(ah) = sub_after_help(&child_path) {
+                        child = child.after_help(ah);
+                    }
                     let c_arg_ids: Vec<String> = child.get_arguments().map(|a| a.get_id().to_string()).collect();
                     for c_arg_id in c_arg_ids {
                         child = child.mut_arg(&c_arg_id, |a| localize_arg(a, &child_path));
+                    }
+                    let grand_names: Vec<String> = child.get_subcommands().map(|s| s.get_name().to_string()).collect();
+                    for grand_name in grand_names {
+                        let grand_about = nested_about(&child_path, &grand_name);
+                        let grand_path = format!("{child_path} {grand_name}");
+                        child = child.mut_subcommand(&grand_name, |mut grand| {
+                            if let Some(ga) = grand_about {
+                                grand = grand.about(ga);
+                            }
+                            let g_arg_ids: Vec<String> =
+                                grand.get_arguments().map(|a| a.get_id().to_string()).collect();
+                            for g_arg_id in g_arg_ids {
+                                grand = grand.mut_arg(&g_arg_id, |a| localize_arg(a, &grand_path));
+                            }
+                            grand
+                        });
                     }
                     child
                 });
