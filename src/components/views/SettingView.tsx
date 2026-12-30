@@ -1676,7 +1676,7 @@ export const SettingView: React.FC = () => {
                 </p>
               )}
             </div>
-            <div className="w-24 shrink-0">
+            <div className="w-28 shrink-0">
               <Input
                 id="controller-port-input"
                 type="number"
@@ -1706,7 +1706,7 @@ export const SettingView: React.FC = () => {
                 {t('settingsPage.core.logLevelDesc')}
               </p>
             </div>
-            <div className="w-36 shrink-0">
+            <div className="w-60 shrink-0">
               <Select
                 id="log-level-select"
                 value={logLevel}
@@ -1755,7 +1755,7 @@ export const SettingView: React.FC = () => {
                   {t('settingsPage.core.testUrlDesc')}
                 </p>
               </div>
-              <div className="w-64 shrink-0">
+              <div className="w-60 shrink-0">
                 <Select
                   id="probe-url-select"
                   value={testUrl}
@@ -1897,34 +1897,29 @@ export const SettingView: React.FC = () => {
               </h4>
             </div>
 
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-0.5 min-w-0 flex-1">
-                <label
-                  htmlFor="subscription-user-agent-input"
-                  className="text-xs font-medium text-foreground"
-                >
-                  {t('settingsPage.core.subscriptionUaLabel')}
-                </label>
-                <p className="text-[11px] text-muted-foreground">
-                  {t('settingsPage.core.subscriptionUaDesc')}
-                </p>
-              </div>
-              <div className="w-72 shrink-0">
-                <SubscriptionUserAgentInput
-                  id="subscription-user-agent-input"
-                  value={subscriptionUserAgentInput}
-                  onChange={setSubscriptionUserAgentInput}
-                  onCommit={handleSubscriptionUserAgentCommit}
-                  placeholder={t(
-                    'settingsPage.core.subscriptionUaPlaceholder',
-                    {
-                      ua: defaultSubscriptionUa,
-                    },
-                  )}
-                  defaultActionLabel={t('settingsPage.core.subscriptionUaAuto')}
-                />
-              </div>
-            </div>
+            <SubscriptionUserAgentInput
+              id="subscription-user-agent-input"
+              header={
+                <>
+                  <label
+                    htmlFor="subscription-user-agent-input"
+                    className="text-xs font-medium text-foreground"
+                  >
+                    {t('settingsPage.core.subscriptionUaLabel')}
+                  </label>
+                  <p className="text-[11px] text-muted-foreground">
+                    {t('settingsPage.core.subscriptionUaDesc')}
+                  </p>
+                </>
+              }
+              value={subscriptionUserAgentInput}
+              onChange={setSubscriptionUserAgentInput}
+              onCommit={handleSubscriptionUserAgentCommit}
+              placeholder={t('settingsPage.core.subscriptionUaPlaceholder', {
+                ua: defaultSubscriptionUa,
+              })}
+              defaultActionLabel={t('settingsPage.core.subscriptionUaAuto')}
+            />
           </div>
         </div>
       </div>
