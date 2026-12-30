@@ -134,6 +134,10 @@ function resolveFallbackLatency(
   return undefined
 }
 
+const CARD_LEFT_STRIPE_BASE =
+  "before:content-[''] before:pointer-events-none before:absolute before:left-0 before:top-2.5 before:bottom-2.5 before:w-[3px] before:rounded-r-full"
+
+// Keep standalone `bg-card` on every state so `[data-acrylic="true"] .bg-card` preserves frosted blur.
 function resolveCardFrameClass(
   health: PortCardHealth,
   isEffectiveTun: boolean,
@@ -141,19 +145,19 @@ function resolveCardFrameClass(
 ): string {
   switch (health) {
     case 'disabled':
-      return 'bg-card/40 border-primary/20 hover:border-primary/40 opacity-70'
+      return 'bg-card border-primary/20 hover:border-primary/40 opacity-70'
     case 'core_stopped':
-      return 'border-amber-500/40 bg-amber-500/5 dark:bg-amber-500/10 hover:border-primary/40'
+      return 'bg-card border-border hover:border-primary/40'
     case 'error':
-      return 'border-rose-500/50 bg-rose-500/5 dark:bg-rose-500/10 hover:border-rose-500/70'
+      return `bg-card border-rose-500/45 hover:border-rose-500/70 ${CARD_LEFT_STRIPE_BASE} before:bg-rose-500`
     case 'degraded':
-      return 'border-amber-500/60 bg-amber-500/5 dark:bg-amber-500/10 hover:border-primary/40'
+      return `bg-card border-amber-500/45 hover:border-amber-500/70 ${CARD_LEFT_STRIPE_BASE} before:bg-amber-500`
     case 'healthy':
       if (isEffectiveTun) {
-        return 'border-purple-500/70 bg-purple-500/[0.04] dark:bg-purple-500/[0.08] ring-1 ring-purple-500/30 hover:border-purple-500/90'
+        return 'bg-card border-purple-500/70 ring-1 ring-purple-500/30 hover:border-purple-500/90'
       }
       if (isEffectiveSystemProxy) {
-        return 'border-sky-500/70 bg-sky-500/[0.04] dark:bg-sky-500/[0.08] ring-1 ring-sky-500/30 hover:border-sky-500/90'
+        return 'bg-card border-sky-500/70 ring-1 ring-sky-500/30 hover:border-sky-500/90'
       }
       return 'bg-card border-border hover:border-primary/40'
   }

@@ -95,6 +95,7 @@ test('healthy and untested primary ports report healthy without false warning', 
   assert.equal(healthy.health, 'healthy')
   assert.equal(healthy.primaryLatency, 42)
   assert.match(healthy.cardFrameClass, /border-sky-500/)
+  assert.match(healthy.cardFrameClass, /(?:^|\s)bg-card(?:\s|$)/)
 })
 
 test('timed-out primary node without fallback surfaces rose error state', () => {
@@ -108,6 +109,8 @@ test('timed-out primary node without fallback surfaces rose error state', () => 
   assert.equal(timedOutNull.reason, 'node_timeout')
   assert.equal(timedOutNull.isPrimaryTimeout, true)
   assert.match(timedOutNull.cardFrameClass, /border-rose-500/)
+  assert.match(timedOutNull.cardFrameClass, /(?:^|\s)bg-card(?:\s|$)/)
+  assert.match(timedOutNull.cardFrameClass, /before:bg-rose-500/)
 
   const timedOutLimit = resolvePortCardState(
     makeInput({
@@ -166,6 +169,8 @@ test('auto-fallback degrades to amber when backup is healthy and escalates to ro
   assert.equal(degraded.health, 'degraded')
   assert.equal(degraded.reason, 'auto_fallback')
   assert.match(degraded.cardFrameClass, /border-amber-500/)
+  assert.match(degraded.cardFrameClass, /(?:^|\s)bg-card(?:\s|$)/)
+  assert.match(degraded.cardFrameClass, /before:bg-amber-500/)
 
   const bothDown = resolvePortCardState(
     makeInput({
@@ -262,17 +267,23 @@ test('bare node latency from another profile never overrides namespaced primary 
 })
 
 test('strict priority ordering resolves disabled, stopped, occupied, drifted, profile disabled, and standby', () => {
-  assert.equal(
-    resolvePortCardState(
-      makeInput({ isEffectiveEnabled: false, isOccupied: true }),
-    ).health,
-    'disabled',
+  const disabledState = resolvePortCardState(
+    makeInput({ isEffectiveEnabled: false, isOccupied: true }),
   )
-  assert.equal(
-    resolvePortCardState(makeInput({ isRunning: false, isOccupied: true }))
-      .health,
-    'core_stopped',
+  assert.equal(disabledState.health, 'disabled')
+  assert.match(disabledState.cardFrameClass, /(?:^|\s)bg-card(?:\s|$)/)
+
+  const coreStoppedState = resolvePortCardState(
+    makeInput({ isRunning: false, isOccupied: true }),
   )
+  assert.equal(coreStoppedState.health, 'core_stopped')
+  assert.match(coreStoppedState.cardFrameClass, /(?:^|\s)bg-card(?:\s|$)/)
+  assert.doesNotMatch(coreStoppedState.cardFrameClass, /amber-|rose-|before:/)
+
+  const tunState = resolvePortCardState(makeInput({ isEffectiveTun: true }))
+  assert.equal(tunState.health, 'healthy')
+  assert.match(tunState.cardFrameClass, /(?:^|\s)bg-card(?:\s|$)/)
+  assert.match(tunState.cardFrameClass, /border-purple-500/)
   assert.equal(
     resolvePortCardState(
       makeInput({
