@@ -1,0 +1,695 @@
+use crate::args::{Cli, Commands, NodeAction, SubAction, TestAction};
+use crate::client::{APP_DISPLAY_NAME, CtlClient};
+use crate::format::{
+    Palette, clean_node_name, copy_to_clipboard, format_expire_time, format_relative_time, format_remaining_traffic,
+    format_uptime, print_json, print_table,
+};
+use crate::help::Lang;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+pub fn render_init_script(shell: &str, alias: &str) -> Result<String, String> {
+    match shell.trim().to_ascii_lowercase().as_str() {
+        "pwsh" | "powershell" | "ps" => Ok(format!(
+            "function {alias} {{\n  if ($args.Count -gt 0 -and $args[0] -eq 'env') {{\n    $cmd = & mihomo-multi-cli.exe @args --shell pwsh --eval\n    if ($LASTEXITCODE -eq 0 -and $cmd) {{ Invoke-Expression $cmd }}\n  }} else {{\n    & mihomo-multi-cli.exe @args\n  }}\n}}"
+        )),
+        "bash" | "zsh" | "sh" => Ok(format!(
+            "{alias}() {{\n  if [ \"$1\" = \"env\" ]; then\n    local _cmd\n    _cmd=\"$(command mihomo-multi-cli \"$@\" --shell sh --eval)\" || return $?\n    eval \"$_cmd\"\n  else\n    command mihomo-multi-cli \"$@\"\n  fi\n}}"
+        )),
+        "cmd" | "bat" => Ok(
+            "@echo off\r\nif /I \"%~1\"==\"env\" (\r\n  for /f \"usebackq delims=\" %%i in (`\"%~dp0mihomo-multi-cli.exe\" %* --shell cmd --eval`) do %%i\r\n  exit /b %ERRORLEVEL%\r\n)\r\n\"%~dp0mihomo-multi-cli.exe\" %*"
+                .to_string(),
+        ),
+        other => Err(format!("unsupported shell '{other}'; expected pwsh, bash, zsh, or cmd")),
+    }
+}
+
+pub fn parse_proxy_toggle_target(raw: &str) -> Result<(bool, Option<u16>), String> {
+    if raw.eq_ignore_ascii_case("off") || raw.eq_ignore_ascii_case("disable") {
+        return Ok((false, None));
+    }
+    let port = raw
+        .parse::<u16>()
+        .map_err(|_| format!("invalid target '{raw}'; expected a port number or 'off'"))?;
+    Ok((true, Some(port)))
+}
+
+pub fn detect_current_shell() -> &'static str {
+    let shell_env = std::env::var("SHELL").unwrap_or_default();
+    if shell_env.ends_with("zsh") {
+        return "zsh";
+    }
+    if !shell_env.is_empty() || std::env::var_os("MSYSTEM").is_some() {
+        return "bash";
+    }
+    #[cfg(windows)]
+    {
+        if std::env::var_os("PSModulePath").is_some() {
+            "pwsh"
+        } else {
+            "cmd"
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        "bash"
+    }
+}
+
+pub fn render_status_lines(data: &Value, lang: Lang, palette: Palette) -> Vec<String> {
+    let running = data["coreRunning"].as_bool().unwrap_or(false);
+    let pid = data["corePid"]
+        .as_u64()
+        .map(|p| p.to_string())
+        .unwrap_or_else(|| "-".to_string());
+    let enabled = data["enabledPorts"].as_u64().unwrap_or(0);
+    let total = data["totalPorts"].as_u64().unwrap_or(0);
+    let sp = palette.mode_status(&data["systemProxy"]);
+    let tun = palette.mode_status(&data["tun"]);
+    let env = palette.mode_status(&data["envProxy"]);
+    let core_badge = if running {
+        let mut details = vec![format!("pid: {pid}")];
+        if let Some(cv) = data["coreVersion"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            let short = if let Some(rest) = cv.strip_prefix("Mihomo Meta ") {
+                rest.split_whitespace().next().unwrap_or(cv)
+            } else {
+                cv.split_whitespace().next().unwrap_or(cv)
+            };
+            if short.starts_with('v') || short.starts_with('V') {
+                details.push(short.to_string());
+            } else {
+                details.push(format!("v{short}"));
+            }
+        }
+        if let Some(up) = data["coreUptimeSeconds"].as_u64().filter(|&s| s > 0) {
+            details.push(format_uptime(up, lang));
+        }
+        format!(
+            "{} {}",
+            palette.bold_green(&format!("● {}", lang.tr("运行中", "running"))),
+            palette.dim(&format!("({})", details.join(", ")))
+        )
+    } else {
+        palette.bold_red(&format!("○ {}", lang.tr("已停止", "stopped")))
+    };
+
+    let pad_label = |label: &str| -> String {
+        let width: usize = label.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+        let pad = 16usize.saturating_sub(width);
+        palette.dim(&format!("{label}{}", " ".repeat(pad)))
+    };
+
+    let mut lines = vec![
+        format!(
+            "{} {}",
+            palette.bold_cyan(APP_DISPLAY_NAME),
+            palette.cyan(&format!("v{}", data["version"].as_str().unwrap_or("-")))
+        ),
+        format!("{}{core_badge}", pad_label(lang.tr("内核状态:", "Core:"))),
+    ];
+
+    if let Some(ctrl_port) = data["controllerPort"].as_u64().filter(|&p| p > 0) {
+        lines.push(format!(
+            "{}{}",
+            pad_label(lang.tr("控制端口:", "Controller:")),
+            palette.cyan(&format!("127.0.0.1:{ctrl_port}"))
+        ));
+    }
+
+    if let Some(online) = data["networkOnline"].as_bool() {
+        let net_badge = if online {
+            palette.bold_green(&format!("● {}", lang.tr("在线", "online")))
+        } else {
+            palette.bold_red(&format!("○ {}", lang.tr("离线", "offline")))
+        };
+        lines.push(format!("{}{net_badge}", pad_label(lang.tr("网络状态:", "Network:"))));
+    }
+
+    lines.push(format!(
+        "{}{} {}",
+        pad_label(lang.tr("端口映射:", "Ports:")),
+        palette.bold_cyan(&format!("{enabled}/{total}")),
+        palette.dim(lang.tr("已启用", "enabled"))
+    ));
+    lines.push(format!("{}{sp}", pad_label(lang.tr("系统代理:", "System Proxy:"))));
+    lines.push(format!("{}{tun}", pad_label(lang.tr("TUN 模式:", "TUN Mode:"))));
+    lines.push(format!("{}{env}", pad_label(lang.tr("终端环境:", "Terminal Env:"))));
+
+    if let Some(app_lang) = data["language"].as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!(
+            "{}{}",
+            pad_label(lang.tr("界面语言:", "Language:")),
+            palette.cyan(app_lang)
+        ));
+    }
+    if let Some(dir) = data["dataDir"].as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!(
+            "{}{}",
+            pad_label(lang.tr("数据目录:", "Data Dir:")),
+            palette.dim(dir)
+        ));
+    }
+    lines
+}
+
+pub fn run_ctl_command(
+    cli: Cli,
+    client: &CtlClient,
+    lang: Lang,
+    palette: Palette,
+    err_palette: Palette,
+) -> Result<(), String> {
+    match cli.command {
+        Commands::Start { .. }
+        | Commands::Stop { .. }
+        | Commands::Update { .. }
+        | Commands::Init { .. }
+        | Commands::NsisInstall
+        | Commands::NsisUninstall => unreachable!(),
+        Commands::Show => {
+            let data = client.post("/v1/show", &json!({}), Duration::from_secs(5))?;
+            if cli.json {
+                print_json(&data);
+            } else {
+                println!(
+                    "{} {}",
+                    palette.bold_green("✓"),
+                    lang.tr("已唤起主窗口。", "Main window shown."),
+                );
+            }
+        }
+        Commands::Status => {
+            let data = client.get("/v1/status")?;
+            if cli.json {
+                print_json(&data);
+                return Ok(());
+            }
+            for line in render_status_lines(&data, lang, palette) {
+                println!("{line}");
+            }
+        }
+        Commands::Lang { target } => {
+            if let Some(raw) = target {
+                let Some(parsed) = Lang::parse(&raw) else {
+                    return Err(lang
+                        .tr(
+                            &format!("不支持的语言 '{raw}'，请使用 zh-CN 或 en-US"),
+                            &format!("unsupported language '{raw}'; use zh-CN or en-US"),
+                        )
+                        .to_string());
+                };
+                let data = client.post(
+                    "/v1/lang",
+                    &json!({ "language": parsed.code() }),
+                    Duration::from_secs(5),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    let code = data["language"].as_str().unwrap_or(parsed.code());
+                    println!(
+                        "{} {} {}",
+                        palette.bold_green("✓"),
+                        parsed.tr("语言已切换为:", "Language switched to:"),
+                        palette.bold_cyan(code),
+                    );
+                }
+            } else {
+                let data = client.get("/v1/status")?;
+                let current = data["language"].as_str().and_then(Lang::parse).unwrap_or(lang);
+                if cli.json {
+                    print_json(&json!({ "language": current.code() }));
+                } else {
+                    println!(
+                        "{} {}",
+                        palette.dim(current.tr("当前语言:", "Current language:")),
+                        palette.bold_cyan(current.code()),
+                    );
+                }
+            }
+        }
+        Commands::List => {
+            let data = client.get("/v1/ports")?;
+            if cli.json {
+                print_json(&data);
+                return Ok(());
+            }
+            let items = data.as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("{}", palette.yellow("No port mappings configured."));
+                return Ok(());
+            }
+            let rows: Vec<Vec<String>> = items
+                .iter()
+                .map(|item| {
+                    let m = &item["mapping"];
+                    let port = palette.bold_cyan(&m["port"].as_u64().map(|p| p.to_string()).unwrap_or_default());
+                    let proto = palette.magenta(&m["protocol"].as_str().unwrap_or("mixed").to_uppercase());
+                    let state = palette.state_badge(m["enabled"].as_bool().unwrap_or(false));
+                    let raw_node = clean_node_name(m["nodeName"].as_str().unwrap_or("-"));
+                    let node = if raw_node == "DIRECT" {
+                        palette.dim(&raw_node)
+                    } else {
+                        raw_node
+                    };
+                    let delay = palette.delay_badge(item["delay"].as_u64(), "-");
+                    let mut flags = Vec::new();
+                    if item["isSystemProxy"].as_bool().unwrap_or(false) {
+                        flags.push(palette.blue("SYS"));
+                    }
+                    if item["isTun"].as_bool().unwrap_or(false) {
+                        flags.push(palette.magenta("TUN"));
+                    }
+                    if item["isEnvProxy"].as_bool().unwrap_or(false) {
+                        flags.push(palette.green("ENV"));
+                    }
+                    if flags.is_empty() {
+                        flags.push(palette.dim("LISTEN"));
+                    }
+                    vec![port, proto, state, node, delay, flags.join(" ")]
+                })
+                .collect();
+            print_table(&["PORT", "PROTO", "STATE", "NODE", "DELAY", "MODE"], &rows, palette);
+        }
+        Commands::Enable { port } => {
+            let data = client.post(&format!("/v1/ports/{port}/enable"), &json!({}), Duration::from_secs(15))?;
+            if cli.json {
+                print_json(&data);
+            } else {
+                println!(
+                    "{} Port {} {}.",
+                    palette.bold_green("✓"),
+                    palette.bold_cyan(&port.to_string()),
+                    palette.green("enabled"),
+                );
+            }
+        }
+        Commands::Disable { port } => {
+            let data = client.post(
+                &format!("/v1/ports/{port}/disable"),
+                &json!({}),
+                Duration::from_secs(15),
+            )?;
+            if cli.json {
+                print_json(&data);
+            } else {
+                println!(
+                    "{} Port {} {}.",
+                    palette.yellow("○"),
+                    palette.bold_cyan(&port.to_string()),
+                    palette.yellow("disabled"),
+                );
+            }
+        }
+        Commands::Sub { action } => match action {
+            SubAction::List => {
+                let data = client.get("/v1/subs")?;
+                if cli.json {
+                    print_json(&data);
+                    return Ok(());
+                }
+                let items = data.as_array().cloned().unwrap_or_default();
+                if items.is_empty() {
+                    println!("{}", palette.yellow("No subscriptions configured."));
+                    return Ok(());
+                }
+                let now_secs = chrono::Utc::now().timestamp();
+                let rows: Vec<Vec<String>> = items
+                    .iter()
+                    .map(|p| {
+                        let name = palette.bold(p["name"].as_str().unwrap_or("-"));
+                        let state = palette.state_badge(p["enabled"].as_bool().unwrap_or(false));
+                        let count = palette.cyan(&p["nodeCount"].as_u64().unwrap_or(0).to_string());
+                        let info = p.get("subscriptionInfo");
+                        let remaining = format_remaining_traffic(info, palette);
+                        let expire = format_expire_time(info, now_secs, lang, palette);
+                        let updated = palette.dim(&format_relative_time(p["lastUpdatedAt"].as_u64(), now_secs, lang));
+                        vec![name, state, count, remaining, expire, updated]
+                    })
+                    .collect();
+                print_table(
+                    &["NAME", "STATE", "NODES", "REMAINING", "EXPIRE", "UPDATED"],
+                    &rows,
+                    palette,
+                );
+            }
+            SubAction::Update { target, all } => {
+                let data = client.post(
+                    "/v1/subs/update",
+                    &json!({ "target": target, "all": all }),
+                    Duration::from_secs(60),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                    return Ok(());
+                }
+                let updated = data["updated"].as_array().map(|a| a.len()).unwrap_or(0);
+                let errors = data["errors"].as_array().cloned().unwrap_or_default();
+                println!(
+                    "{} Updated {} subscription(s).",
+                    palette.bold_green("✓"),
+                    palette.bold_cyan(&updated.to_string()),
+                );
+                for err in errors {
+                    eprintln!(
+                        "  {} {}: {}",
+                        err_palette.bold_red("[FAILED]"),
+                        err_palette.yellow(err["name"].as_str().unwrap_or("-")),
+                        err_palette.red(err["error"].as_str().unwrap_or("unknown error")),
+                    );
+                }
+            }
+        },
+        Commands::Node { action } => match action {
+            NodeAction::List { sub, query, available } => {
+                let mut params = Vec::new();
+                if let Some(s) = &sub {
+                    params.push(format!("sub={}", urlencoding::encode(s)));
+                }
+                if let Some(q) = &query {
+                    params.push(format!("q={}", urlencoding::encode(q)));
+                }
+                let path = if params.is_empty() {
+                    "/v1/nodes".to_string()
+                } else {
+                    format!("/v1/nodes?{}", params.join("&"))
+                };
+                let data = client.get(&path)?;
+                let mut items = data.as_array().cloned().unwrap_or_default();
+                if available {
+                    items.retain(|n| n["delay"].as_u64().is_some_and(|d| d > 0));
+                }
+                if cli.json {
+                    print_json(&Value::Array(items));
+                    return Ok(());
+                }
+                if items.is_empty() {
+                    println!(
+                        "{}",
+                        palette.yellow(if available {
+                            "No available nodes found."
+                        } else {
+                            "No nodes found."
+                        })
+                    );
+                    return Ok(());
+                }
+                let rows: Vec<Vec<String>> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| {
+                        let idx = palette.dim(&n["index"].as_u64().unwrap_or((i + 1) as u64).to_string());
+                        let name = clean_node_name(n["name"].as_str().unwrap_or("-"));
+                        let proto = palette.magenta(n["protocol"].as_str().unwrap_or("-"));
+                        let sub_name = palette.cyan(n["profileName"].as_str().unwrap_or("-"));
+                        let delay = palette.delay_badge(n["delay"].as_u64(), "-");
+                        vec![idx, name, proto, sub_name, delay]
+                    })
+                    .collect();
+                print_table(&["#", "NODE", "PROTO", "SUBSCRIPTION", "DELAY"], &rows, palette);
+            }
+        },
+        Commands::Test {
+            target,
+            url,
+            timeout,
+            action,
+        } => match action {
+            None => {
+                let Some(name) = target else {
+                    return Err(
+                        "missing target; use `mm test <index|node>`, `mm test node <index|node>`, or `mm test sub [name]`"
+                            .to_string(),
+                    );
+                };
+                let data = client.post(
+                    "/v1/test/node",
+                    &json!({ "node": name, "testUrl": url, "timeoutMs": timeout }),
+                    Duration::from_secs(30),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    let node = clean_node_name(data["node"].as_str().unwrap_or("-"));
+                    let delay = palette.delay_badge(data["delay"].as_u64(), "timeout");
+                    println!("{}: {delay}", palette.bold_cyan(&node));
+                }
+            }
+            Some(TestAction::Node { name, url, timeout }) => {
+                let data = client.post(
+                    "/v1/test/node",
+                    &json!({ "node": name, "testUrl": url, "timeoutMs": timeout }),
+                    Duration::from_secs(30),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    let node = clean_node_name(data["node"].as_str().unwrap_or("-"));
+                    let delay = palette.delay_badge(data["delay"].as_u64(), "timeout");
+                    println!("{}: {delay}", palette.bold_cyan(&node));
+                }
+            }
+            Some(TestAction::Sub {
+                target,
+                all,
+                url,
+                timeout,
+            }) => {
+                let data = client.post(
+                    "/v1/test/sub",
+                    &json!({ "target": target, "all": all, "testUrl": url, "timeoutMs": timeout }),
+                    Duration::from_secs(120),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                    return Ok(());
+                }
+                let mut pairs: Vec<(String, Option<u64>)> = data
+                    .as_object()
+                    .map(|obj| obj.iter().map(|(k, v)| (k.clone(), v.as_u64())).collect())
+                    .unwrap_or_default();
+                pairs.sort_by_key(|(_, d)| d.unwrap_or(u64::MAX));
+                let rows: Vec<Vec<String>> = pairs
+                    .into_iter()
+                    .map(|(name, d)| vec![clean_node_name(&name), palette.delay_badge(d, "timeout")])
+                    .collect();
+                print_table(&["NODE", "DELAY"], &rows, palette);
+            }
+            Some(TestAction::Port {
+                port,
+                primary,
+                backup,
+                url,
+                timeout,
+            }) => {
+                let mode = if primary {
+                    Some("primary")
+                } else if backup {
+                    Some("backup")
+                } else {
+                    None
+                };
+                let data = client.post(
+                    "/v1/test/port",
+                    &json!({
+                        "port": port,
+                        "mode": mode,
+                        "testUrl": url,
+                        "timeoutMs": timeout
+                    }),
+                    Duration::from_secs(30),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    let chain_tag = if data["hasChainExit"].as_bool().unwrap_or(false) {
+                        " (chain)"
+                    } else {
+                        ""
+                    };
+                    if let Some(p) = data.get("primary").filter(|v| !v.is_null()) {
+                        let node = clean_node_name(p["node"].as_str().unwrap_or("-"));
+                        let delay = palette.delay_badge(p["delay"].as_u64(), "timeout");
+                        println!(
+                            "{} {}: {delay}",
+                            palette.dim(&format!("Port {port} [primary{chain_tag}]")),
+                            palette.bold_cyan(&node)
+                        );
+                    }
+                    if let Some(b) = data.get("backup").filter(|v| !v.is_null()) {
+                        let node = clean_node_name(b["node"].as_str().unwrap_or("-"));
+                        let delay = palette.delay_badge(b["delay"].as_u64(), "timeout");
+                        println!(
+                            "{} {}: {delay}",
+                            palette.dim(&format!("Port {port} [backup]")),
+                            palette.bold_cyan(&node)
+                        );
+                    }
+                }
+            }
+        },
+        Commands::Sysproxy { target } => {
+            let data = match target {
+                None => client.get("/v1/sysproxy")?,
+                Some(raw) => {
+                    let (enabled, port) = parse_proxy_toggle_target(&raw)?;
+                    client.post(
+                        "/v1/sysproxy",
+                        &json!({ "enabled": enabled, "port": port }),
+                        Duration::from_secs(15),
+                    )?
+                }
+            };
+            if cli.json {
+                print_json(&data);
+            } else {
+                println!("{} {}", palette.dim("System Proxy:"), palette.mode_status(&data));
+            }
+        }
+        Commands::Tun { target } => {
+            let data = match target {
+                None => client.get("/v1/tun")?,
+                Some(raw) => {
+                    let (enabled, port) = parse_proxy_toggle_target(&raw)?;
+                    client.post(
+                        "/v1/tun",
+                        &json!({ "enabled": enabled, "port": port }),
+                        Duration::from_secs(15),
+                    )?
+                }
+            };
+            if cli.json {
+                print_json(&data);
+            } else {
+                println!("{} {}", palette.dim("TUN Mode:"), palette.mode_status(&data));
+            }
+        }
+        Commands::Env(args) => {
+            if args.current {
+                let shell_str = match args.shell.as_deref() {
+                    Some(s) => s,
+                    None => detect_current_shell(),
+                };
+                let shell_kind = mihomo_multi_lib::core::cli_format::ShellKind::parse(shell_str)
+                    .ok_or_else(|| format!("unsupported shell: {shell_str}"))?;
+                let cmd = if let Some(port) = args.port {
+                    let copy_data = client.get(&format!(
+                        "/v1/copy?port={port}&format=env&shell={}",
+                        urlencoding::encode(shell_str)
+                    ))?;
+                    copy_data["text"].as_str().unwrap_or("").to_string()
+                } else {
+                    mihomo_multi_lib::core::cli_format::build_env_unset_command(shell_kind)
+                };
+                if cli.json {
+                    print_json(&json!({
+                        "currentOnly": true,
+                        "enabled": args.port.is_some(),
+                        "port": args.port,
+                        "shell": shell_str,
+                        "command": cmd,
+                    }));
+                    return Ok(());
+                }
+                if let Some(port) = args.port {
+                    eprintln!(
+                        "{} {} {}",
+                        err_palette.dim("Current Shell Env:"),
+                        err_palette.bold_green("● ON"),
+                        err_palette.cyan(&format!("(port {port})")),
+                    );
+                } else {
+                    eprintln!("{} {}", err_palette.dim("Current Shell Env:"), err_palette.dim("○ OFF"));
+                }
+                println!("{cmd}");
+                return Ok(());
+            }
+            let enabled = args.port.is_some();
+            let data = client.post(
+                "/v1/env",
+                &json!({ "enabled": enabled, "port": args.port, "shell": args.shell }),
+                Duration::from_secs(15),
+            )?;
+            if cli.json {
+                print_json(&data);
+                return Ok(());
+            }
+            let cmd = data["command"].as_str().unwrap_or("");
+            let status = err_palette.mode_status(&data["status"]);
+            eprintln!("{} {status}", err_palette.dim("Terminal Env:"));
+            println!("{cmd}");
+        }
+        Commands::Ip { port, copy, timeout } => {
+            let data = client.post(
+                "/v1/ip",
+                &json!({ "port": port, "timeoutMs": timeout }),
+                Duration::from_secs(30),
+            )?;
+            let ip = data["ip"].as_str().unwrap_or("").to_string();
+            if copy && !ip.is_empty() {
+                copy_to_clipboard(&ip)?;
+            }
+            if cli.json {
+                print_json(&data);
+                return Ok(());
+            }
+            let location = data["location"].as_str().unwrap_or("-");
+            let country = data["countryCode"].as_str().unwrap_or("-");
+            if copy {
+                println!(
+                    "{} {} {}",
+                    palette.bold_cyan(&ip),
+                    palette.dim(&format!("({country} / {location})")),
+                    palette.bold_green("[copied]"),
+                );
+            } else {
+                println!(
+                    "{} {}",
+                    palette.bold_cyan(&ip),
+                    palette.dim(&format!("({country} / {location})")),
+                );
+            }
+        }
+        Commands::Copy {
+            port,
+            format,
+            print,
+            shell,
+        } => {
+            let mut query = format!("port={port}");
+            if let Some(fmt) = &format {
+                query.push_str(&format!("&format={}", urlencoding::encode(fmt)));
+            }
+            if let Some(sh) = &shell {
+                query.push_str(&format!("&shell={}", urlencoding::encode(sh)));
+            }
+            let data = client.get(&format!("/v1/copy?{query}"))?;
+            if cli.json {
+                print_json(&data);
+                return Ok(());
+            }
+            if format.is_some() {
+                let val = data["value"].as_str().unwrap_or("");
+                if !print {
+                    copy_to_clipboard(val)?;
+                    eprintln!("{}", err_palette.green("✓ Copied to clipboard:"));
+                }
+                println!("{val}");
+            } else {
+                let items = data.as_array().cloned().unwrap_or_default();
+                let rows: Vec<Vec<String>> = items
+                    .iter()
+                    .map(|item| {
+                        vec![
+                            palette.cyan(item["format"].as_str().unwrap_or("-")),
+                            item["value"].as_str().unwrap_or("").to_string(),
+                        ]
+                    })
+                    .collect();
+                print_table(&["FORMAT", "VALUE"], &rows, palette);
+            }
+        }
+    }
+
+    Ok(())
+}

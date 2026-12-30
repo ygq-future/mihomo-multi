@@ -1,0 +1,270 @@
+use crate::client::DEFAULT_START_TIMEOUT_SECS;
+use clap::{Args, Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "mm",
+    version,
+    about = "Mihomo Multi CLI — query, toggle, test, and copy proxy listeners from the terminal"
+)]
+pub struct Cli {
+    /// Output raw JSON for scripting and automation
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// Disable ANSI color output
+    #[arg(long, global = true)]
+    pub no_color: bool,
+
+    /// Override Mihomo Multi data directory containing ctl.json (also reads MIHOMO_MULTI_DATA_DIR)
+    #[arg(long, global = true)]
+    pub data_dir: Option<PathBuf>,
+
+    /// Override CLI output language (zh-CN or en-US, also reads MM_LANG)
+    #[arg(long, global = true)]
+    pub lang: Option<String>,
+
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Commands {
+    /// Start the Mihomo Multi desktop application if it is not already running
+    Start {
+        /// Launch minimized to the system tray
+        #[arg(short = 's', long)]
+        silent: bool,
+        /// Do not wait for the control server to become ready
+        #[arg(long)]
+        no_wait: bool,
+        /// Maximum seconds to wait for control server readiness
+        #[arg(long, default_value_t = DEFAULT_START_TIMEOUT_SECS)]
+        timeout: u64,
+    },
+
+    /// Stop the running Mihomo Multi desktop application gracefully
+    Stop {
+        /// Do not wait for the application to finish shutting down
+        #[arg(long)]
+        no_wait: bool,
+        /// Maximum seconds to wait for shutdown completion
+        #[arg(long, default_value_t = 10)]
+        timeout: u64,
+    },
+
+    /// Show or bring the running desktop application window to the foreground
+    Show,
+
+    /// Show core, listener, network, system proxy, TUN, and terminal env status
+    Status,
+
+    /// List all configured port listeners
+    #[command(visible_alias = "ls")]
+    List,
+
+    /// Enable a port listener and hot-reload Mihomo
+    Enable {
+        /// Listening port number
+        port: u16,
+    },
+
+    /// Disable a port listener and hot-reload Mihomo
+    Disable {
+        /// Listening port number
+        port: u16,
+    },
+
+    /// Subscription queries and updates
+    Sub {
+        #[command(subcommand)]
+        action: SubAction,
+    },
+
+    /// Proxy node queries
+    Node {
+        #[command(subcommand)]
+        action: NodeAction,
+    },
+
+    /// Latency test for a single node, a subscription, or a listener port
+    #[command(args_conflicts_with_subcommands = true)]
+    Test {
+        /// Node index (from `node list`) or node name for quick latency test
+        target: Option<String>,
+        /// Custom test URL
+        #[arg(long)]
+        url: Option<String>,
+        /// Timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u32>,
+        #[command(subcommand)]
+        action: Option<TestAction>,
+    },
+
+    /// View, enable on a port, or disable system proxy
+    Sysproxy {
+        /// Port number or "off"; omit to show current status
+        target: Option<String>,
+    },
+
+    /// View, enable on a port, or disable TUN mode
+    Tun {
+        /// Port number or "off"; omit to show current status
+        target: Option<String>,
+    },
+
+    /// Bind or clear terminal proxy environment variables (omit port to clear)
+    Env(EnvArgs),
+
+    /// Probe the current egress IP of an enabled listening port
+    Ip {
+        /// Listening port number
+        port: u16,
+        /// Copy the probed IP address to clipboard
+        #[arg(short = 'c', long)]
+        copy: bool,
+        /// Probe timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+
+    /// Output or copy quick-copy proxy strings (env, host, http, socks5, curl)
+    Copy {
+        /// Listening port number
+        port: u16,
+        /// Format: env, host, http, socks5, curl (omit to list all formats)
+        format: Option<String>,
+        /// Print only without writing to clipboard
+        #[arg(long)]
+        print: bool,
+        /// Shell syntax when format is env or omitted: pwsh, cmd, sh
+        #[arg(long)]
+        shell: Option<String>,
+    },
+
+    /// Print shell integration snippet so `<alias> env [port]` updates the current terminal
+    Init {
+        /// Target shell: pwsh, bash, zsh, cmd (auto-detected if omitted)
+        shell: Option<String>,
+        /// CLI command alias name (defaults to mm)
+        #[arg(long, default_value = "mm")]
+        alias: String,
+    },
+
+    /// Get or set the application & CLI language (zh-CN / en-US)
+    Lang {
+        /// Target language (zh, en, zh-CN, en-US). Omit to show current language.
+        target: Option<String>,
+    },
+
+    /// Check for updates, print release notes, and download the latest release
+    Update {
+        /// Only check for updates without downloading
+        #[arg(short = 'c', long)]
+        check: bool,
+    },
+
+    /// Internal NSIS post-install hook (registers CLI alias and user PATH)
+    #[command(name = "__nsis-install", hide = true)]
+    NsisInstall,
+
+    /// Internal NSIS post-uninstall hook (cleans up release CLI alias and user PATH)
+    #[command(name = "__nsis-uninstall", hide = true)]
+    NsisUninstall,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SubAction {
+    /// List all subscriptions
+    #[command(visible_alias = "ls")]
+    List,
+
+    /// Refresh a specific subscription or all enabled subscriptions
+    Update {
+        /// Subscription name or ID (omit or pass --all to refresh all enabled)
+        target: Option<String>,
+        /// Refresh all enabled remote subscriptions
+        #[arg(long)]
+        all: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NodeAction {
+    /// List all nodes, optionally filtered by subscription and node keyword
+    #[command(visible_alias = "ls")]
+    List {
+        /// Optional subscription name or ID filter (supports fuzzy/subsequence match)
+        sub: Option<String>,
+        /// Optional node name/region filter (supports fuzzy/subsequence match)
+        query: Option<String>,
+        /// Show only available nodes with valid latency
+        #[arg(short = 'a', long)]
+        available: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TestAction {
+    /// Test latency of a single node
+    Node {
+        /// Node name
+        name: String,
+        /// Custom test URL
+        #[arg(long)]
+        url: Option<String>,
+        /// Timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u32>,
+    },
+
+    /// Batch-test latency of all nodes in a subscription (or all subscriptions)
+    Sub {
+        /// Subscription name or ID (omit or pass --all for all nodes)
+        target: Option<String>,
+        /// Test all nodes across all subscriptions
+        #[arg(long)]
+        all: bool,
+        /// Custom test URL
+        #[arg(long)]
+        url: Option<String>,
+        /// Timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u32>,
+    },
+
+    /// Test latency of a listener port (primary and/or backup)
+    Port {
+        /// Listening port number
+        port: u16,
+        /// Test primary node only
+        #[arg(long, conflicts_with = "backup")]
+        primary: bool,
+        /// Test backup (fallback) node only
+        #[arg(long, conflicts_with = "primary")]
+        backup: bool,
+        /// Custom test URL
+        #[arg(long)]
+        url: Option<String>,
+        /// Timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u32>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct EnvArgs {
+    /// Port number to bind; omit to clear terminal proxy environment
+    pub port: Option<u16>,
+    /// Target shell syntax: pwsh, cmd, sh
+    #[arg(long)]
+    pub shell: Option<String>,
+    /// Only update the current shell session without changing global/persisted env proxy
+    #[arg(short = 'c', long)]
+    pub current: bool,
+    /// Emit only the raw shell command on stdout (used by shell wrappers / .cmd shim)
+    #[arg(long)]
+    pub eval: bool,
+}

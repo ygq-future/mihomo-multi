@@ -349,6 +349,12 @@ struct StatusResponse {
     version: String,
     core_running: bool,
     core_pid: Option<u32>,
+    core_version: Option<String>,
+    core_uptime_seconds: u64,
+    controller_port: u16,
+    network_online: bool,
+    network_last_checked_ms: u64,
+    data_dir: String,
     total_ports: usize,
     enabled_ports: usize,
     system_proxy: SystemProxyStatus,
@@ -480,6 +486,7 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
 
 fn handle_status(state: &AppState) -> HttpResponse {
     let engine_status = state.engine.get_status();
+    let network_status = state.network_monitor.get_status();
     let mappings = state.port_router.get_port_mappings();
     let enabled_ports = mappings.iter().filter(|m| m.enabled).count();
     let language = state.config.read().language.clone();
@@ -487,6 +494,12 @@ fn handle_status(state: &AppState) -> HttpResponse {
         version: APP_VERSION.to_string(),
         core_running: engine_status.running,
         core_pid: engine_status.pid,
+        core_version: engine_status.version,
+        core_uptime_seconds: engine_status.uptime_seconds,
+        controller_port: engine_status.controller_port,
+        network_online: network_status.online,
+        network_last_checked_ms: network_status.last_checked_ms,
+        data_dir: state.app_dir.display().to_string(),
         total_ports: mappings.len(),
         enabled_ports,
         system_proxy: state.build_system_proxy_status(),
@@ -1336,6 +1349,9 @@ mod tests {
         assert!(status_resp.starts_with("HTTP/1.1 200 OK"));
         assert!(status_resp.contains("\"ok\":true"));
         assert!(status_resp.contains("\"totalPorts\":1"));
+        assert!(status_resp.contains("\"controllerPort\":"));
+        assert!(status_resp.contains("\"networkOnline\":"));
+        assert!(status_resp.contains("\"dataDir\":"));
 
         // Authorized GET /v1/copy returns requested format
         let copy_req = format!(
@@ -1356,6 +1372,13 @@ mod tests {
         let env_resp = send_raw(port, &env_req).await;
         assert!(env_resp.starts_with("HTTP/1.1 200 OK"));
         assert!(env_resp.contains("Remove-Item Env:HTTP_PROXY"));
+
+        // Authorized POST /v1/show without a GUI window handle returns 503 cleanly
+        let show_req = format!(
+            "POST /v1/show HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
+        );
+        let show_resp = send_raw(port, &show_req).await;
+        assert!(show_resp.starts_with("HTTP/1.1 503 Service Unavailable"));
 
         // Shutdown removes ctl.json
         handle.shutdown();

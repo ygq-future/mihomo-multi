@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "mihomo-multi-cli"
-path = "src/bin/mihomo-multi-cli.rs"
+path = "src/bin/mihomo_multi_cli/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2.2.0", features = [] }
