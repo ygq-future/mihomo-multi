@@ -933,17 +933,25 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("{}", palette.yellow("No subscriptions configured."));
                     return Ok(());
                 }
+                let now_secs = chrono::Utc::now().timestamp();
                 let rows: Vec<Vec<String>> = items
                     .iter()
                     .map(|p| {
                         let name = palette.bold(p["name"].as_str().unwrap_or("-"));
                         let state = palette.state_badge(p["enabled"].as_bool().unwrap_or(false));
                         let count = palette.cyan(&p["nodeCount"].as_u64().unwrap_or(0).to_string());
-                        let updated = palette.dim(&format_timestamp(p["lastUpdatedAt"].as_u64()));
-                        vec![name, state, count, updated]
+                        let info = p.get("subscriptionInfo");
+                        let remaining = format_remaining_traffic(info, palette);
+                        let expire = format_expire_time(info, now_secs, lang, palette);
+                        let updated = palette.dim(&format_relative_time(p["lastUpdatedAt"].as_u64(), now_secs, lang));
+                        vec![name, state, count, remaining, expire, updated]
                     })
                     .collect();
-                print_table(&["NAME", "STATE", "NODES", "UPDATED"], &rows, palette);
+                print_table(
+                    &["NAME", "STATE", "NODES", "REMAINING", "EXPIRE", "UPDATED"],
+                    &rows,
+                    palette,
+                );
             }
             SubAction::Update { target, all } => {
                 let data = client.post(
@@ -1371,14 +1379,167 @@ fn main() -> ExitCode {
     }
 }
 
-fn format_timestamp(ts: Option<u64>) -> String {
+fn normalize_timestamp_secs(raw: u64) -> Option<i64> {
+    let secs = if raw > 10_000_000_000 { raw / 1000 } else { raw };
+    i64::try_from(secs).ok()
+}
+
+fn format_traffic_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut idx = 0usize;
+    while value >= 1024.0 && idx < UNITS.len() - 1 {
+        value /= 1024.0;
+        idx += 1;
+    }
+    let formatted = if value >= 100.0 {
+        format!("{value:.1}")
+    } else {
+        format!("{value:.2}")
+    };
+    let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
+    format!("{trimmed} {}", UNITS[idx])
+}
+
+fn format_remaining_traffic(info: Option<&Value>, palette: Palette) -> String {
+    let Some(info) = info.filter(|v| v.is_object()) else {
+        return palette.dim("-");
+    };
+
+    let upload = info.get("upload").and_then(Value::as_u64);
+    let download = info.get("download").and_then(Value::as_u64);
+    let has_used = upload.is_some() || download.is_some();
+    let used = upload.unwrap_or(0).saturating_add(download.unwrap_or(0));
+    let total = info.get("total").and_then(Value::as_u64).filter(|&v| v > 0);
+    let fallback_remaining = info.get("remainingBytes").and_then(Value::as_u64);
+
+    let remaining = if let Some(total_bytes) = total {
+        if has_used {
+            total_bytes.saturating_sub(used)
+        } else {
+            total_bytes
+        }
+    } else if let Some(rem) = fallback_remaining {
+        rem
+    } else {
+        return palette.dim("-");
+    };
+
+    let text = if let Some(total_bytes) = total {
+        format!(
+            "{} / {}",
+            format_traffic_bytes(remaining),
+            format_traffic_bytes(total_bytes)
+        )
+    } else {
+        format_traffic_bytes(remaining)
+    };
+
+    if remaining == 0 {
+        return palette.red(&text);
+    }
+    if let Some(total_bytes) = total {
+        let pct = (remaining as f64 / total_bytes as f64) * 100.0;
+        if pct <= 5.0 {
+            return palette.red(&text);
+        }
+        if pct <= 20.0 {
+            return palette.yellow(&text);
+        }
+    }
+    palette.green(&text)
+}
+
+fn format_expire_time(info: Option<&Value>, now_secs: i64, lang: Lang, palette: Palette) -> String {
+    let Some(info) = info.filter(|v| v.is_object()) else {
+        return palette.dim("-");
+    };
+
+    let expire_at = info.get("expireAt").and_then(Value::as_u64).filter(|&v| v > 0);
+    let never_expires = info.get("neverExpires").and_then(Value::as_bool).unwrap_or(false) && expire_at.is_none();
+
+    if never_expires {
+        return palette.green(lang.tr("长期有效", "Never"));
+    }
+
+    let Some(raw_ts) = expire_at else {
+        return palette.dim("-");
+    };
+    let Some(secs) = normalize_timestamp_secs(raw_ts) else {
+        return palette.dim("-");
+    };
+    let Some(date) = chrono::DateTime::from_timestamp(secs, 0)
+        .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+    else {
+        return palette.dim("-");
+    };
+
+    let diff_secs = secs - now_secs;
+    if diff_secs <= 0 {
+        return palette.red(&format!("{date} ({})", lang.tr("已过期", "expired")));
+    }
+
+    let days_left = (diff_secs + 86_399) / 86_400;
+    let label = if lang == Lang::Zh {
+        format!("{date} ({days_left} 天后)")
+    } else {
+        format!("{date} ({days_left}d)")
+    };
+    if days_left <= 7 { palette.yellow(&label) } else { label }
+}
+
+fn format_relative_time(ts: Option<u64>, now_secs: i64, lang: Lang) -> String {
     let Some(raw) = ts.filter(|&v| v > 0) else {
         return "-".to_string();
     };
-    let secs = if raw > 10_000_000_000 { raw / 1000 } else { raw } as i64;
-    chrono::DateTime::from_timestamp(secs, 0)
-        .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_else(|| "-".to_string())
+    let Some(secs) = normalize_timestamp_secs(raw) else {
+        return "-".to_string();
+    };
+    let elapsed = now_secs - secs;
+    if elapsed < 60 {
+        return lang.tr("刚刚", "just now").to_string();
+    }
+    if elapsed < 3_600 {
+        let mins = elapsed / 60;
+        return if lang == Lang::Zh {
+            format!("{mins} 分钟前")
+        } else {
+            format!("{mins}m ago")
+        };
+    }
+    if elapsed < 86_400 {
+        let hours = elapsed / 3_600;
+        return if lang == Lang::Zh {
+            format!("{hours} 小时前")
+        } else {
+            format!("{hours}h ago")
+        };
+    }
+    if elapsed < 30 * 86_400 {
+        let days = elapsed / 86_400;
+        return if lang == Lang::Zh {
+            format!("{days} 天前")
+        } else {
+            format!("{days}d ago")
+        };
+    }
+    if elapsed < 365 * 86_400 {
+        let months = elapsed / (30 * 86_400);
+        return if lang == Lang::Zh {
+            format!("{months} 个月前")
+        } else {
+            format!("{months}mo ago")
+        };
+    }
+    let years = elapsed / (365 * 86_400);
+    if lang == Lang::Zh {
+        format!("{years} 年前")
+    } else {
+        format!("{years}y ago")
+    }
 }
 
 #[cfg(test)]
@@ -1621,6 +1782,121 @@ mod tests {
             }
             other => panic!("unexpected command: {other:?}"),
         }
+    }
+
+    #[test]
+    fn formats_traffic_bytes_like_frontend() {
+        assert_eq!(format_traffic_bytes(0), "0 B");
+        assert_eq!(format_traffic_bytes(512), "512 B");
+        assert_eq!(format_traffic_bytes(1024), "1 KB");
+        assert_eq!(format_traffic_bytes(10 * 1024 * 1024 * 1024), "10 GB");
+        assert_eq!(format_traffic_bytes(121_720 * 1024 * 1024), "118.9 GB");
+        assert_eq!(
+            format_traffic_bytes(5 * 1024 * 1024 * 1024 + 512 * 1024 * 1024),
+            "5.5 GB"
+        );
+        assert_eq!(format_traffic_bytes(2 * 1024 * 1024 * 1024 * 1024), "2 TB");
+    }
+
+    #[test]
+    fn formats_remaining_traffic_and_handles_missing_fields() {
+        let plain = Palette { enabled: false };
+        assert_eq!(format_remaining_traffic(None, plain), "-");
+
+        let info = json!({
+            "upload": 20 * 1024_u64.pow(3),
+            "download": 30 * 1024_u64.pow(3),
+            "total": 200 * 1024_u64.pow(3),
+        });
+        assert_eq!(format_remaining_traffic(Some(&info), plain), "150 GB / 200 GB");
+
+        let total_only = json!({
+            "total": 100 * 1024_u64.pow(3),
+        });
+        assert_eq!(format_remaining_traffic(Some(&total_only), plain), "100 GB / 100 GB");
+
+        let remaining_only = json!({
+            "remainingBytes": 50 * 1024_u64.pow(3),
+        });
+        assert_eq!(format_remaining_traffic(Some(&remaining_only), plain), "50 GB");
+
+        let exhausted = json!({
+            "upload": 100 * 1024_u64.pow(3),
+            "total": 100 * 1024_u64.pow(3),
+        });
+        assert_eq!(format_remaining_traffic(Some(&exhausted), plain), "0 B / 100 GB");
+
+        let colored = Palette { enabled: true };
+        assert!(format_remaining_traffic(Some(&exhausted), colored).contains("\x1b[31m"));
+        let low_warn = json!({
+            "upload": 85 * 1024_u64.pow(3),
+            "total": 100 * 1024_u64.pow(3),
+        });
+        assert!(format_remaining_traffic(Some(&low_warn), colored).contains("\x1b[33m"));
+        assert!(format_remaining_traffic(Some(&info), colored).contains("\x1b[32m"));
+    }
+
+    #[test]
+    fn formats_expire_time_variants() {
+        let plain = Palette { enabled: false };
+        let colored = Palette { enabled: true };
+        let now = 1_767_052_800_i64; // 2025-12-30 00:00:00 UTC
+
+        assert_eq!(format_expire_time(None, now, Lang::Zh, plain), "-");
+
+        let never = json!({ "neverExpires": true });
+        assert_eq!(format_expire_time(Some(&never), now, Lang::Zh, plain), "长期有效");
+        assert_eq!(format_expire_time(Some(&never), now, Lang::En, plain), "Never");
+
+        let expired = json!({ "expireAt": now - 10 });
+        assert!(format_expire_time(Some(&expired), now, Lang::Zh, plain).ends_with("(已过期)"));
+        assert!(format_expire_time(Some(&expired), now, Lang::En, colored).contains("\x1b[31m"));
+
+        let soon = json!({ "expireAt": now + 3 * 86_400 });
+        assert!(format_expire_time(Some(&soon), now, Lang::Zh, plain).ends_with("(3 天后)"));
+        assert!(format_expire_time(Some(&soon), now, Lang::En, colored).contains("\x1b[33m"));
+
+        let later = json!({ "expireAt": now + 40 * 86_400 });
+        let later_out = format_expire_time(Some(&later), now, Lang::En, colored);
+        assert!(later_out.ends_with("(40d)"));
+        assert!(!later_out.contains("\x1b["));
+    }
+
+    #[test]
+    fn formats_relative_time_zh_and_en() {
+        let now = 1_767_052_800_i64;
+        assert_eq!(format_relative_time(None, now, Lang::Zh), "-");
+        assert_eq!(format_relative_time(Some(0), now, Lang::En), "-");
+        assert_eq!(format_relative_time(Some((now + 30) as u64), now, Lang::Zh), "刚刚");
+        assert_eq!(format_relative_time(Some((now - 45) as u64), now, Lang::En), "just now");
+        assert_eq!(
+            format_relative_time(Some((now - 5 * 60) as u64), now, Lang::Zh),
+            "5 分钟前"
+        );
+        assert_eq!(
+            format_relative_time(Some((now - 5 * 60) as u64), now, Lang::En),
+            "5m ago"
+        );
+        assert_eq!(
+            format_relative_time(Some((now - 3 * 3_600) as u64), now, Lang::Zh),
+            "3 小时前"
+        );
+        assert_eq!(
+            format_relative_time(Some((now - 23 * 3_600) as u64), now, Lang::En),
+            "23h ago"
+        );
+        assert_eq!(
+            format_relative_time(Some((now - 2 * 86_400) as u64), now, Lang::Zh),
+            "2 天前"
+        );
+        assert_eq!(
+            format_relative_time(Some(((now - 65 * 86_400) as u64) * 1000), now, Lang::En),
+            "2mo ago"
+        );
+        assert_eq!(
+            format_relative_time(Some((now - 400 * 86_400) as u64), now, Lang::Zh),
+            "1 年前"
+        );
     }
 }
 
