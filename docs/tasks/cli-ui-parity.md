@@ -66,7 +66,7 @@ Blocked by: None
 
 ## Slice 02: 内核生命周期、网络状态与基础信息（`core` / `net` / `info` / `restart-admin`）
 
-Status: pending
+Status: done
 Blocked by: Slice 01
 
 ### What to build
@@ -76,13 +76,13 @@ Blocked by: Slice 01
 
 ### Acceptance Criteria
 
-- [ ] `mm core start|stop|restart|status` 可独立启停/重启 Mihomo 内核而不退出桌面端；重复启动或未运行停止返回清晰语义与非零退出码/友好错误
-- [ ] `mm net status` 与 `mm net check` 返回当前/重新检测的系统网络连接状态
-- [ ] `mm info` 返回应用数据目录（`app_dir`）、版本与 LAN IP 列表，便于配置 `allowLan` / `selectedLanIp`
-- [ ] `mm restart-admin` 正确触发提权重启（或在已提权/不支持平台时返回清晰提示）
-- [ ] 所有子命令具备完整中英 `--help`（含参数与示例）与 `--json` 输出
-- [ ] 单元测试 + `ctl_server` 路由测试通过
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑验证：`mm-dev core status --json`、`mm-dev net status`、`mm-dev net check --json`、`mm-dev info --json`（如条件允许验证 `mm-dev core restart` 后内核恢复运行且监听端口正常）
+- [x] `mm core start|stop|restart|status` 可独立启停/重启 Mihomo 内核而不退出桌面端；重复启动或未运行停止返回清晰语义与非零退出码/友好错误
+- [x] `mm net status` 与 `mm net check` 返回当前/重新检测的系统网络连接状态
+- [x] `mm info` 返回应用数据目录（`app_dir`）、版本与 LAN IP 列表，便于配置 `allowLan` / `selectedLanIp`
+- [x] `mm restart-admin` 正确触发提权重启（或在已提权/不支持平台时返回清晰提示）
+- [x] 所有子命令具备完整中英 `--help`（含参数与示例）与 `--json` 输出
+- [x] 单元测试 + `ctl_server` 路由测试通过
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑验证：`mm-dev core status --json`、`mm-dev net status`、`mm-dev net check --json`、`mm-dev info --json`（如条件允许验证 `mm-dev core restart` 后内核恢复运行且监听端口正常）
 
 ---
 

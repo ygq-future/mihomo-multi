@@ -100,6 +100,10 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
             "stop" => Some("优雅退出正在运行的主程序"),
             "show" => Some("唤起正在运行的桌面端主窗口"),
             "status" => Some("查看内核、端口监听、网络、系统代理、TUN 与终端环境状态"),
+            "core" => Some("管理 Mihomo 内核生命周期（不退出桌面端）"),
+            "net" => Some("查看或重新检测宿主机网络连接状态"),
+            "info" => Some("查看应用版本、数据目录、控制地址与局域网 IP 列表"),
+            "restart-admin" => Some("以管理员权限重启正在运行的桌面端（UAC）"),
             "list" => Some("列出所有已配置的端口监听"),
             "enable" => Some("启用指定端口监听并热重载 Mihomo"),
             "disable" => Some("停用指定端口监听并热重载 Mihomo"),
@@ -172,8 +176,26 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
         }
     };
 
+    let sub_after_help = |name: &str| -> Option<&'static str> {
+        match name {
+            "core" => Some(
+                "示例:\n  mm core status\n  mm core start\n  mm core stop\n  mm core restart\n  mm core status --json",
+            ),
+            "net" => Some("示例:\n  mm net status\n  mm net check\n  mm net check --json"),
+            "info" => Some("示例:\n  mm info\n  mm info --json"),
+            "restart-admin" => Some("示例:\n  mm restart-admin\n  mm restart-admin --json"),
+            _ => None,
+        }
+    };
+
     let nested_about = |parent: &str, child: &str| -> Option<&'static str> {
         match (parent, child) {
+            ("core", "status") => Some("查看内核运行状态、PID、版本、运行时长与控制端口"),
+            ("core", "start") => Some("启动 Mihomo 内核（若已在运行则返回冲突错误）"),
+            ("core", "stop") => Some("停止 Mihomo 内核而不退出桌面端（未运行时返回冲突错误）"),
+            ("core", "restart") => Some("重启 Mihomo 内核并重新同步运行时配置"),
+            ("net", "status") => Some("查看当前缓存的宿主机网络连通状态"),
+            ("net", "check") => Some("立即重新探测宿主机网络连通状态"),
             ("sub", "list") => Some("列出所有订阅"),
             ("sub", "update") => Some("更新指定订阅或全部已启用订阅"),
             ("node", "list") => Some("列出所有节点，可按订阅与关键字筛选"),
@@ -190,6 +212,9 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
         cmd = cmd.mut_subcommand(&name, |mut sub| {
             if let Some(a) = about {
                 sub = sub.about(a);
+            }
+            if let Some(ah) = sub_after_help(&name) {
+                sub = sub.after_help(ah);
             }
             let arg_ids: Vec<String> = sub.get_arguments().map(|a| a.get_id().to_string()).collect();
             for arg_id in arg_ids {

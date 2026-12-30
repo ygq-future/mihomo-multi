@@ -1,4 +1,4 @@
-use crate::args::{Cli, Commands, NodeAction, SubAction, TestAction};
+use crate::args::{Cli, Commands, CoreAction, NetAction, NodeAction, SubAction, TestAction};
 use crate::client::{APP_DISPLAY_NAME, CtlClient};
 use crate::format::{
     Palette, clean_node_name, copy_to_clipboard, format_expire_time, format_relative_time, format_remaining_traffic,
@@ -56,6 +56,169 @@ pub fn detect_current_shell() -> &'static str {
     }
 }
 
+fn pad_kv_label(label: &str, palette: Palette) -> String {
+    let width: usize = label.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+    let pad = 16usize.saturating_sub(width);
+    palette.dim(&format!("{label}{}", " ".repeat(pad)))
+}
+
+fn format_core_version_short(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let short = if let Some(rest) = trimmed.strip_prefix("Mihomo Meta ") {
+        rest.split_whitespace().next().unwrap_or(trimmed)
+    } else {
+        trimmed.split_whitespace().next().unwrap_or(trimmed)
+    };
+    if short.starts_with('v') || short.starts_with('V') {
+        short.to_string()
+    } else {
+        format!("v{short}")
+    }
+}
+
+pub fn render_core_status_lines(data: &Value, lang: Lang, palette: Palette) -> Vec<String> {
+    let running = data["running"].as_bool().unwrap_or(false);
+    let badge = if running {
+        palette.bold_green(&format!("● {}", lang.tr("运行中", "running")))
+    } else {
+        palette.bold_red(&format!("○ {}", lang.tr("已停止", "stopped")))
+    };
+    let mut lines = vec![format!(
+        "{}{badge}",
+        pad_kv_label(lang.tr("内核状态:", "Core:"), palette)
+    )];
+    if let Some(pid) = data["pid"].as_u64() {
+        lines.push(format!("{}{pid}", pad_kv_label("PID:", palette)));
+    }
+    if let Some(ver) = data["version"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(format!(
+            "{}{}",
+            pad_kv_label(lang.tr("内核版本:", "Version:"), palette),
+            palette.cyan(&format_core_version_short(ver))
+        ));
+    }
+    if running && let Some(up) = data["uptimeSeconds"].as_u64() {
+        lines.push(format!(
+            "{}{}",
+            pad_kv_label(lang.tr("运行时长:", "Uptime:"), palette),
+            format_uptime(up, lang)
+        ));
+    }
+    if let Some(ctrl_port) = data["controllerPort"].as_u64().filter(|&p| p > 0) {
+        lines.push(format!(
+            "{}{}",
+            pad_kv_label(lang.tr("控制端口:", "Controller:"), palette),
+            palette.cyan(&format!("127.0.0.1:{ctrl_port}"))
+        ));
+    }
+    if let Some(path) = data["sidecarPath"].as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!(
+            "{}{}",
+            pad_kv_label(lang.tr("内核路径:", "Sidecar:"), palette),
+            palette.dim(path)
+        ));
+    }
+    if let Some(err) = data["lastError"].as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!(
+            "{}{}",
+            pad_kv_label(lang.tr("最近错误:", "Last Error:"), palette),
+            palette.bold_red(err)
+        ));
+    }
+    lines
+}
+
+pub fn render_net_status_lines(data: &Value, now_secs: i64, lang: Lang, palette: Palette) -> Vec<String> {
+    let online = data["online"].as_bool().unwrap_or(false);
+    let badge = if online {
+        palette.bold_green(&format!("● {}", lang.tr("在线", "online")))
+    } else {
+        palette.bold_red(&format!("○ {}", lang.tr("离线", "offline")))
+    };
+    let mut lines = vec![format!(
+        "{}{badge}",
+        pad_kv_label(lang.tr("网络状态:", "Network:"), palette)
+    )];
+    let checked = format_relative_time(data["lastCheckedMs"].as_u64(), now_secs, lang);
+    lines.push(format!(
+        "{}{}",
+        pad_kv_label(lang.tr("最近检测:", "Last Check:"), palette),
+        palette.dim(&checked)
+    ));
+    let failures = data["consecutiveFailures"].as_u64().unwrap_or(0);
+    if failures > 0 {
+        lines.push(format!(
+            "{}{}",
+            pad_kv_label(lang.tr("连续失败:", "Failures:"), palette),
+            palette.yellow(&failures.to_string())
+        ));
+    }
+    if let Some(since_ms) = data["offlineSinceMs"].as_u64().filter(|&ms| ms > 0) {
+        let since = format_relative_time(Some(since_ms), now_secs, lang);
+        lines.push(format!(
+            "{}{}",
+            pad_kv_label(lang.tr("离线自:", "Offline Since:"), palette),
+            palette.dim(&since)
+        ));
+    }
+    lines
+}
+
+pub fn render_info_lines(data: &Value, lang: Lang, palette: Palette) -> Vec<String> {
+    let mut lines = vec![
+        format!(
+            "{} {}",
+            palette.bold_cyan(APP_DISPLAY_NAME),
+            palette.cyan(&format!("v{}", data["version"].as_str().unwrap_or("-")))
+        ),
+        format!(
+            "{}{}",
+            pad_kv_label(lang.tr("数据目录:", "Data Dir:"), palette),
+            palette.dim(data["appDir"].as_str().unwrap_or("-"))
+        ),
+        format!(
+            "{}{}",
+            pad_kv_label(lang.tr("控制地址:", "Controller:"), palette),
+            palette.cyan(data["controllerUrl"].as_str().unwrap_or("-"))
+        ),
+    ];
+    let core_badge = if data["coreRunning"].as_bool().unwrap_or(false) {
+        palette.bold_green(&format!("● {}", lang.tr("运行中", "running")))
+    } else {
+        palette.bold_red(&format!("○ {}", lang.tr("已停止", "stopped")))
+    };
+    lines.push(format!(
+        "{}{core_badge}",
+        pad_kv_label(lang.tr("内核状态:", "Core:"), palette)
+    ));
+    if let Some(ips) = data["lanIps"].as_array() {
+        if ips.is_empty() {
+            lines.push(format!(
+                "{}{}",
+                pad_kv_label(lang.tr("局域网 IP:", "LAN IPs:"), palette),
+                palette.dim("-")
+            ));
+        } else {
+            for (idx, item) in ips.iter().enumerate() {
+                let label = if idx == 0 {
+                    pad_kv_label(lang.tr("局域网 IP:", "LAN IPs:"), palette)
+                } else {
+                    " ".repeat(16)
+                };
+                let ip = item["ip"].as_str().unwrap_or("-");
+                let name = item["name"].as_str().unwrap_or("-");
+                lines.push(format!(
+                    "{}{} {}",
+                    label,
+                    palette.cyan(ip),
+                    palette.dim(&format!("({name})"))
+                ));
+            }
+        }
+    }
+    lines
+}
+
 pub fn render_status_lines(data: &Value, lang: Lang, palette: Palette) -> Vec<String> {
     let running = data["coreRunning"].as_bool().unwrap_or(false);
     let pid = data["corePid"]
@@ -70,16 +233,7 @@ pub fn render_status_lines(data: &Value, lang: Lang, palette: Palette) -> Vec<St
     let core_badge = if running {
         let mut details = vec![format!("pid: {pid}")];
         if let Some(cv) = data["coreVersion"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            let short = if let Some(rest) = cv.strip_prefix("Mihomo Meta ") {
-                rest.split_whitespace().next().unwrap_or(cv)
-            } else {
-                cv.split_whitespace().next().unwrap_or(cv)
-            };
-            if short.starts_with('v') || short.starts_with('V') {
-                details.push(short.to_string());
-            } else {
-                details.push(format!("v{short}"));
-            }
+            details.push(format_core_version_short(cv));
         }
         if let Some(up) = data["coreUptimeSeconds"].as_u64().filter(|&s| s > 0) {
             details.push(format_uptime(up, lang));
@@ -93,11 +247,7 @@ pub fn render_status_lines(data: &Value, lang: Lang, palette: Palette) -> Vec<St
         palette.bold_red(&format!("○ {}", lang.tr("已停止", "stopped")))
     };
 
-    let pad_label = |label: &str| -> String {
-        let width: usize = label.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
-        let pad = 16usize.saturating_sub(width);
-        palette.dim(&format!("{label}{}", " ".repeat(pad)))
-    };
+    let pad_label = |label: &str| pad_kv_label(label, palette);
 
     let mut lines = vec![
         format!(
@@ -186,6 +336,111 @@ pub fn run_ctl_command(
             }
             for line in render_status_lines(&data, lang, palette) {
                 println!("{line}");
+            }
+        }
+        Commands::Core { action } => match action {
+            CoreAction::Status => {
+                let data = client.get("/v1/core/status")?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    for line in render_core_status_lines(&data, lang, palette) {
+                        println!("{line}");
+                    }
+                }
+            }
+            CoreAction::Start => {
+                let data = client.post("/v1/core/start", &json!({}), Duration::from_secs(30))?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!(
+                        "{} {}",
+                        palette.bold_green("✓"),
+                        lang.tr("Mihomo 内核已启动。", "Mihomo core started.")
+                    );
+                    for line in render_core_status_lines(&data, lang, palette) {
+                        println!("{line}");
+                    }
+                }
+            }
+            CoreAction::Stop => {
+                let data = client.post("/v1/core/stop", &json!({}), Duration::from_secs(15))?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!(
+                        "{} {}",
+                        palette.bold_green("✓"),
+                        lang.tr("Mihomo 内核已停止。", "Mihomo core stopped.")
+                    );
+                }
+            }
+            CoreAction::Restart => {
+                let data = client.post("/v1/core/restart", &json!({}), Duration::from_secs(30))?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!(
+                        "{} {}",
+                        palette.bold_green("✓"),
+                        lang.tr("Mihomo 内核已重启。", "Mihomo core restarted.")
+                    );
+                    for line in render_core_status_lines(&data, lang, palette) {
+                        println!("{line}");
+                    }
+                }
+            }
+        },
+        Commands::Net { action } => {
+            let data = match action {
+                NetAction::Status => client.get("/v1/net/status")?,
+                NetAction::Check => client.post("/v1/net/check", &json!({}), Duration::from_secs(15))?,
+            };
+            if cli.json {
+                print_json(&data);
+            } else {
+                let now_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                for line in render_net_status_lines(&data, now_secs, lang, palette) {
+                    println!("{line}");
+                }
+            }
+        }
+        Commands::Info => {
+            let data = client.get("/v1/info")?;
+            if cli.json {
+                print_json(&data);
+            } else {
+                for line in render_info_lines(&data, lang, palette) {
+                    println!("{line}");
+                }
+            }
+        }
+        Commands::RestartAdmin => {
+            let data = client.post("/v1/restart-admin", &json!({}), Duration::from_secs(15))?;
+            if cli.json {
+                print_json(&data);
+            } else if data["alreadyElevated"].as_bool().unwrap_or(false) {
+                println!(
+                    "{} {}",
+                    palette.bold_green("✓"),
+                    data["message"].as_str().unwrap_or(lang.tr(
+                        "当前已具备管理员权限，无需重启。",
+                        "Already running with administrator privileges; restart is not required."
+                    ))
+                );
+            } else {
+                println!(
+                    "{} {}",
+                    palette.bold_green("✓"),
+                    lang.tr(
+                        "已触发管理员权限重启，主程序即将退出并重新启动。",
+                        "Elevated relaunch triggered; the desktop app will exit and restart shortly."
+                    )
+                );
             }
         }
         Commands::Lang { target } => {

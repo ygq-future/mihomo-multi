@@ -366,6 +366,44 @@ struct StatusResponse {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct CoreStatusResponse {
+    running: bool,
+    pid: Option<u32>,
+    controller_port: u16,
+    version: Option<String>,
+    uptime_seconds: u64,
+    sidecar_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_error: Option<String>,
+}
+
+impl From<crate::models::CoreStatus> for CoreStatusResponse {
+    fn from(s: crate::models::CoreStatus) -> Self {
+        Self {
+            running: s.running,
+            pid: s.pid,
+            controller_port: s.controller_port,
+            version: s.version,
+            uptime_seconds: s.uptime_seconds,
+            sidecar_path: s.sidecar_path,
+            last_error: s.last_error,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InfoResponse {
+    version: String,
+    app_dir: String,
+    controller_port: u16,
+    controller_url: String,
+    core_running: bool,
+    lan_ips: Vec<crate::models::LanIpInfo>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PortListItem {
     mapping: PortMapping,
     delay: Option<u32>,
@@ -461,6 +499,14 @@ struct CopyItem {
 async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/v1/status") => handle_status(state),
+        ("GET", "/v1/core/status") => HttpResponse::ok(&CoreStatusResponse::from(state.engine.get_status())),
+        ("POST", "/v1/core/start") => handle_core_start(state).await,
+        ("POST", "/v1/core/stop") => handle_core_stop(state).await,
+        ("POST", "/v1/core/restart") => handle_core_restart(state).await,
+        ("GET", "/v1/net/status") => HttpResponse::ok(&state.network_monitor.get_status()),
+        ("POST", "/v1/net/check") => HttpResponse::ok(&state.network_monitor.check_now().await),
+        ("GET", "/v1/info") => handle_info(state),
+        ("POST", "/v1/restart-admin") => handle_restart_admin(state).await,
         ("GET", "/v1/ports") => handle_list_ports(state),
         ("GET", "/v1/subs") => handle_list_subs(state),
         ("POST", "/v1/subs/update") => handle_update_subs(req, state).await,
@@ -508,6 +554,97 @@ fn handle_status(state: &AppState) -> HttpResponse {
         language,
     };
     HttpResponse::ok(&resp)
+}
+
+async fn handle_core_start(state: &AppState) -> HttpResponse {
+    if state.engine.get_status().running {
+        return HttpResponse::err(
+            409,
+            "Conflict",
+            crate::tr!("Mihomo 内核已在运行中", "Mihomo core is already running"),
+        );
+    }
+    let app = state.app_handle.read().clone();
+    match state.start_core(app.as_ref()).await {
+        Ok(status) => {
+            refresh_tray_if_available(state);
+            HttpResponse::ok(&CoreStatusResponse::from(status))
+        }
+        Err(err) => HttpResponse::err(500, "Internal Server Error", err),
+    }
+}
+
+async fn handle_core_stop(state: &AppState) -> HttpResponse {
+    if !state.engine.get_status().running {
+        return HttpResponse::err(
+            409,
+            "Conflict",
+            crate::tr!("Mihomo 内核未在运行", "Mihomo core is not running"),
+        );
+    }
+    let app = state.app_handle.read().clone();
+    match state.stop_core(app.as_ref()).await {
+        Ok(()) => {
+            refresh_tray_if_available(state);
+            HttpResponse::ok(&serde_json::json!({ "stopped": true, "running": false }))
+        }
+        Err(err) => HttpResponse::err(500, "Internal Server Error", err),
+    }
+}
+
+async fn handle_core_restart(state: &AppState) -> HttpResponse {
+    let app = state.app_handle.read().clone();
+    match state.restart_core(app.as_ref()).await {
+        Ok(status) => {
+            refresh_tray_if_available(state);
+            HttpResponse::ok(&CoreStatusResponse::from(status))
+        }
+        Err(err) => HttpResponse::err(500, "Internal Server Error", err),
+    }
+}
+
+fn handle_info(state: &AppState) -> HttpResponse {
+    let engine_status = state.engine.get_status();
+    let controller_port = engine_status.controller_port;
+    let resp = InfoResponse {
+        version: APP_VERSION.to_string(),
+        app_dir: state.app_dir.to_string_lossy().to_string(),
+        controller_port,
+        controller_url: format!("http://127.0.0.1:{controller_port}"),
+        core_running: engine_status.running,
+        lan_ips: crate::core::network_monitor::collect_lan_ip_addresses(),
+    };
+    HttpResponse::ok(&resp)
+}
+
+async fn handle_restart_admin(state: &AppState) -> HttpResponse {
+    if crate::core::virtual_mode::is_enabled() || crate::core::elevation::is_elevated() {
+        return HttpResponse::ok(&serde_json::json!({
+            "restarting": false,
+            "alreadyElevated": true,
+            "message": crate::tr!(
+                "当前已具备管理员权限（或处于虚拟模式），无需重启",
+                "Already running with administrator privileges (or virtual mode); restart is not required"
+            ),
+        }));
+    }
+    let Some(app) = state.app_handle.read().clone() else {
+        return HttpResponse::err(
+            503,
+            "Service Unavailable",
+            "application window handle is not ready".to_string(),
+        );
+    };
+    match state.restart_as_admin(Some(&app)).await {
+        Ok(restarting) => HttpResponse::ok(&serde_json::json!({
+            "restarting": restarting,
+            "alreadyElevated": !restarting,
+        })),
+        #[cfg(not(windows))]
+        Err(err) => HttpResponse::err(501, "Not Implemented", err),
+        #[cfg(windows)]
+        Err(err) => HttpResponse::err(500, "Internal Server Error", err),
+    }
 }
 
 fn handle_show_window(state: &AppState) -> HttpResponse {
@@ -1379,6 +1516,47 @@ mod tests {
         );
         let show_resp = send_raw(port, &show_req).await;
         assert!(show_resp.starts_with("HTTP/1.1 503 Service Unavailable"));
+
+        // Core status omits secret and stopping an already-stopped core returns 409
+        let core_status_req =
+            format!("GET /v1/core/status HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+        let core_status_resp = send_raw(port, &core_status_req).await;
+        assert!(core_status_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(core_status_resp.contains("\"running\":false"));
+        assert!(!core_status_resp.contains("\"secret\""));
+
+        let core_stop_req = format!(
+            "POST /v1/core/stop HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
+        );
+        let core_stop_resp = send_raw(port, &core_stop_req).await;
+        assert!(core_stop_resp.starts_with("HTTP/1.1 409 Conflict"));
+
+        // Net status & info return expected fields without exposing secret
+        let net_req =
+            format!("GET /v1/net/status HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+        let net_resp = send_raw(port, &net_req).await;
+        assert!(net_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(net_resp.contains("\"online\":"));
+
+        let info_req = format!("GET /v1/info HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+        let info_resp = send_raw(port, &info_req).await;
+        assert!(info_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(info_resp.contains("\"appDir\":"));
+        assert!(info_resp.contains("\"controllerUrl\":"));
+        assert!(info_resp.contains("\"lanIps\":"));
+        assert!(!info_resp.contains("\"secret\""));
+
+        // Restart-admin returns 200 when already elevated or 503 when GUI handle is absent
+        let admin_req = format!(
+            "POST /v1/restart-admin HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
+        );
+        let admin_resp = send_raw(port, &admin_req).await;
+        if crate::core::virtual_mode::is_enabled() || crate::core::elevation::is_elevated() {
+            assert!(admin_resp.starts_with("HTTP/1.1 200 OK"));
+            assert!(admin_resp.contains("\"alreadyElevated\":true"));
+        } else {
+            assert!(admin_resp.starts_with("HTTP/1.1 503 Service Unavailable"));
+        }
 
         // Shutdown removes ctl.json
         handle.shutdown();

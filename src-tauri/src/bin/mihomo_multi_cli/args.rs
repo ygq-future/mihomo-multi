@@ -60,6 +60,30 @@ pub enum Commands {
     /// Show core, listener, network, system proxy, TUN, and terminal env status
     Status,
 
+    /// Manage the Mihomo core lifecycle without closing the desktop app
+    #[command(
+        after_help = "Examples:\n  mm core status\n  mm core start\n  mm core stop\n  mm core restart\n  mm core status --json"
+    )]
+    Core {
+        #[command(subcommand)]
+        action: CoreAction,
+    },
+
+    /// Inspect or re-check host internet connectivity
+    #[command(after_help = "Examples:\n  mm net status\n  mm net check\n  mm net check --json")]
+    Net {
+        #[command(subcommand)]
+        action: NetAction,
+    },
+
+    /// Show application version, data directory, controller URL, and LAN IP addresses
+    #[command(after_help = "Examples:\n  mm info\n  mm info --json")]
+    Info,
+
+    /// Relaunch the running desktop app with administrator privileges (UAC)
+    #[command(after_help = "Examples:\n  mm restart-admin\n  mm restart-admin --json")]
+    RestartAdmin,
+
     /// List all configured port listeners
     #[command(visible_alias = "ls")]
     List,
@@ -173,6 +197,30 @@ pub enum Commands {
     /// Internal NSIS post-uninstall hook (cleans up release CLI alias and user PATH)
     #[command(name = "__nsis-uninstall", hide = true)]
     NsisUninstall,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CoreAction {
+    /// Show Mihomo core running state, PID, version, uptime, and controller port
+    Status,
+
+    /// Start the Mihomo core (fails with conflict if already running)
+    Start,
+
+    /// Stop the Mihomo core without closing the desktop app (fails if not running)
+    Stop,
+
+    /// Restart the Mihomo core and re-sync runtime configuration
+    Restart,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NetAction {
+    /// Show cached host network connectivity status
+    Status,
+
+    /// Actively re-probe host network connectivity now
+    Check,
 }
 
 #[derive(Subcommand, Debug)]

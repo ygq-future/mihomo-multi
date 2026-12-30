@@ -11,8 +11,8 @@ use crate::core::process_history::PortProcessHistoryStore;
 use crate::core::profile_manager::ProfileManager;
 use crate::error::AppResult;
 use crate::models::{
-    AppConfig, EnvProxyStatus, PortMapping, PortProcessUsageItem, ResidentialProxyTestResult, SystemProxyStatus,
-    TunStatus,
+    AppConfig, CoreStatus, EnvProxyStatus, PortMapping, PortProcessUsageItem, ResidentialProxyTestResult,
+    SystemProxyStatus, TunStatus,
 };
 use parking_lot::RwLock;
 use std::collections::{HashMap, HashSet};
@@ -1233,6 +1233,94 @@ impl AppState {
         )?;
         chain.test_url = Some(test_url);
         crate::core::residential_probe::execute_probe(app_handle, &chain, Some(timeout_ms)).await
+    }
+
+    pub async fn start_core(&self, app_handle: Option<&tauri::AppHandle>) -> Result<CoreStatus, String> {
+        self.sync_runtime_config().await.map_err(|err| {
+            crate::tr!(
+                format!("生成运行时配置失败: {err}"),
+                format!("Failed to generate runtime configuration: {err}"),
+            )
+        })?;
+        let config = self.config.read().clone();
+        let engine = self.engine.clone();
+        let app_clone = app_handle.cloned();
+        let res = tokio::task::spawn_blocking(move || engine.start(app_clone.as_ref(), &config))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
+            .map_err(|err| err.to_string())?;
+        let proxy_state = self.clone();
+        let _ = tokio::task::spawn_blocking(move || proxy_state.ensure_system_proxy_active()).await;
+        if let Some(app) = app_handle {
+            crate::tray::update_tray_menu(app);
+        }
+        Ok(res)
+    }
+
+    pub async fn stop_core(&self, app_handle: Option<&tauri::AppHandle>) -> Result<(), String> {
+        let stop_state = self.clone();
+        tokio::task::spawn_blocking(move || {
+            stop_state.deactivate_egress_on_core_stop();
+            stop_state.engine.stop()
+        })
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|err| err.to_string())?;
+        if let Some(app) = app_handle {
+            crate::tray::update_tray_menu(app);
+        }
+        Ok(())
+    }
+
+    pub async fn restart_core(&self, app_handle: Option<&tauri::AppHandle>) -> Result<CoreStatus, String> {
+        self.sync_runtime_config().await.map_err(|err| {
+            crate::tr!(
+                format!("生成运行时配置失败: {err}"),
+                format!("Failed to generate runtime configuration: {err}"),
+            )
+        })?;
+        let config = self.config.read().clone();
+        let engine = self.engine.clone();
+        let app_clone = app_handle.cloned();
+        let res = tokio::task::spawn_blocking(move || engine.restart(app_clone.as_ref(), &config))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
+            .map_err(|err| err.to_string())?;
+        let proxy_state = self.clone();
+        let _ = tokio::task::spawn_blocking(move || proxy_state.ensure_system_proxy_active()).await;
+        if let Some(app) = app_handle {
+            crate::tray::update_tray_menu(app);
+        }
+        Ok(res)
+    }
+
+    /// Triggers an elevated relaunch. Returns `Ok(false)` when already elevated or in virtual mode.
+    pub async fn restart_as_admin(&self, app_handle: Option<&tauri::AppHandle>) -> Result<bool, String> {
+        if crate::core::virtual_mode::is_enabled() || crate::core::elevation::is_elevated() {
+            return Ok(false);
+        }
+        let engine_stop = self.engine.clone();
+        let _ = tokio::task::spawn_blocking(move || engine_stop.stop()).await;
+        let relaunch_arg = format!("--restart-from-pid={}", std::process::id());
+        let relaunch_res =
+            tokio::task::spawn_blocking(move || crate::core::elevation::relaunch_as_admin(&[relaunch_arg]))
+                .await
+                .map_err(|e| format!("Task join error: {e}"))?;
+        if let Err(e) = relaunch_res {
+            // UAC 被拒绝或重启失败：恢复内核，避免留下无内核运行的破损状态
+            let config = self.config.read().clone();
+            let engine_start = self.engine.clone();
+            let app_clone = app_handle.cloned();
+            let _ = tokio::task::spawn_blocking(move || engine_start.start(app_clone.as_ref(), &config)).await;
+            return Err(e.to_string());
+        }
+        if let Some(handle) = app_handle.cloned() {
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                handle.exit(0);
+            });
+        }
+        Ok(true)
     }
 }
 

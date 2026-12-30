@@ -1240,6 +1240,7 @@ impl CoreSupervisor {
 
         inner.child = Some(child);
         inner.pid = Some(pid);
+        inner.start_time = Some(Instant::now());
         inner.version = version;
         inner.sidecar_path = sidecar_path;
         inner.controller_port = config.controller_port;

@@ -39,58 +39,17 @@ pub async fn get_core_status(state: State<'_, AppState>) -> Result<CoreStatus, S
 
 #[tauri::command]
 pub async fn start_core(app: AppHandle, state: State<'_, AppState>) -> Result<CoreStatus, String> {
-    state.sync_runtime_config().await.map_err(|err| {
-        crate::tr!(
-            format!("生成运行时配置失败: {err}"),
-            format!("Failed to generate runtime configuration: {err}"),
-        )
-    })?;
-    let config = state.config.read().clone();
-    let engine = state.engine.clone();
-    let app_clone = app.clone();
-    let res = tokio::task::spawn_blocking(move || engine.start(Some(&app_clone), &config))
-        .await
-        .map_err(|e| format!("Task join error: {e}"))?
-        .map_err(|err| err.to_string())?;
-    let proxy_state = state.inner().clone();
-    let _ = tokio::task::spawn_blocking(move || proxy_state.ensure_system_proxy_active()).await;
-    crate::tray::update_tray_menu(&app);
-    Ok(res)
+    state.start_core(Some(&app)).await
 }
 
 #[tauri::command]
 pub async fn stop_core(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let stop_state = state.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        stop_state.deactivate_egress_on_core_stop();
-        stop_state.engine.stop()
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
-    .map_err(|err| err.to_string())?;
-    crate::tray::update_tray_menu(&app);
-    Ok(())
+    state.stop_core(Some(&app)).await
 }
 
 #[tauri::command]
 pub async fn restart_core(app: AppHandle, state: State<'_, AppState>) -> Result<CoreStatus, String> {
-    state.sync_runtime_config().await.map_err(|err| {
-        crate::tr!(
-            format!("生成运行时配置失败: {err}"),
-            format!("Failed to generate runtime configuration: {err}"),
-        )
-    })?;
-    let config = state.config.read().clone();
-    let engine = state.engine.clone();
-    let app_clone = app.clone();
-    let res = tokio::task::spawn_blocking(move || engine.restart(Some(&app_clone), &config))
-        .await
-        .map_err(|e| format!("Task join error: {e}"))?
-        .map_err(|err| err.to_string())?;
-    let proxy_state = state.inner().clone();
-    let _ = tokio::task::spawn_blocking(move || proxy_state.ensure_system_proxy_active()).await;
-    crate::tray::update_tray_menu(&app);
-    Ok(res)
+    state.restart_core(Some(&app)).await
 }
 #[tauri::command]
 pub async fn check_port_available(
@@ -441,29 +400,7 @@ pub async fn set_tun(
 
 #[tauri::command]
 pub async fn restart_as_admin(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    if crate::core::virtual_mode::is_enabled() || crate::core::elevation::is_elevated() {
-        return Ok(());
-    }
-    let engine_stop = state.engine.clone();
-    let _ = tokio::task::spawn_blocking(move || engine_stop.stop()).await;
-    let relaunch_arg = format!("--restart-from-pid={}", std::process::id());
-    let relaunch_res = tokio::task::spawn_blocking(move || crate::core::elevation::relaunch_as_admin(&[relaunch_arg]))
-        .await
-        .map_err(|e| format!("Task join error: {e}"))?;
-    if let Err(e) = relaunch_res {
-        // UAC 被拒绝：恢复内核，避免留下无内核运行的破损状态
-        let config = state.config.read().clone();
-        let engine_start = state.engine.clone();
-        let app_clone = app.clone();
-        let _ = tokio::task::spawn_blocking(move || engine_start.start(Some(&app_clone), &config)).await;
-        return Err(e.to_string());
-    }
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        handle.exit(0);
-    });
-    Ok(())
+    state.restart_as_admin(Some(&app)).await.map(|_| ())
 }
 
 #[tauri::command]
@@ -1540,46 +1477,7 @@ pub async fn get_app_dir(state: State<'_, AppState>) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn get_lan_ip_addresses() -> Result<Vec<LanIpInfo>, String> {
-    let networks = sysinfo::Networks::new_with_refreshed_list();
-    let mut result = Vec::new();
-    let mut seen_ips = std::collections::HashSet::new();
-
-    for (interface_name, net_data) in &networks {
-        for ip_network in net_data.ip_networks() {
-            if let std::net::IpAddr::V4(ipv4) = ip_network.addr {
-                // Filter out standard loopback (127.0.0.0/8), link-local APIPA (169.254.0.0/16), unspecified (0.0.0.0), broadcast (255.255.255.255)
-                if !ipv4.is_loopback() && !ipv4.is_link_local() && !ipv4.is_unspecified() && !ipv4.is_broadcast() {
-                    let ip_str = ipv4.to_string();
-                    if seen_ips.insert(ip_str.clone()) {
-                        result.push(LanIpInfo {
-                            ip: ip_str,
-                            name: interface_name.to_string(),
-                        });
-                    }
-                }
-            }
-        }
-    }
-
-    // Sort to give predictable and friendly ordering: WLAN / Ethernet first, then virtual/wsl/other interfaces
-    result.sort_by(|a, b| {
-        let a_priority = get_interface_priority(&a.name);
-        let b_priority = get_interface_priority(&b.name);
-        a_priority.cmp(&b_priority).then_with(|| a.ip.cmp(&b.ip))
-    });
-
-    Ok(result)
-}
-
-fn get_interface_priority(name: &str) -> u8 {
-    let lower = name.to_lowercase();
-    if lower.contains("wlan") || lower.contains("wi-fi") || lower.contains("wifi") {
-        1
-    } else if lower.contains("eth") || lower.contains("以太网") || lower.contains("en") {
-        2
-    } else {
-        3
-    }
+    Ok(crate::core::network_monitor::collect_lan_ip_addresses())
 }
 
 #[tauri::command]

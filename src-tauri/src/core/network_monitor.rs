@@ -208,6 +208,50 @@ impl Default for SystemNetworkMonitor {
     }
 }
 
+/// Enumerates non-loopback, non-link-local IPv4 LAN addresses sorted with Wi-Fi and Ethernet first.
+#[must_use]
+pub fn collect_lan_ip_addresses() -> Vec<crate::models::LanIpInfo> {
+    let networks = sysinfo::Networks::new_with_refreshed_list();
+    let mut result = Vec::new();
+    let mut seen_ips = std::collections::HashSet::new();
+
+    for (interface_name, net_data) in &networks {
+        for ip_network in net_data.ip_networks() {
+            if let std::net::IpAddr::V4(ipv4) = ip_network.addr {
+                // Filter out loopback, link-local APIPA, unspecified, and broadcast addresses
+                if !ipv4.is_loopback() && !ipv4.is_link_local() && !ipv4.is_unspecified() && !ipv4.is_broadcast() {
+                    let ip_str = ipv4.to_string();
+                    if seen_ips.insert(ip_str.clone()) {
+                        result.push(crate::models::LanIpInfo {
+                            ip: ip_str,
+                            name: interface_name.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    result.sort_by(|a, b| {
+        let a_priority = interface_priority(&a.name);
+        let b_priority = interface_priority(&b.name);
+        a_priority.cmp(&b_priority).then_with(|| a.ip.cmp(&b.ip))
+    });
+
+    result
+}
+
+fn interface_priority(name: &str) -> u8 {
+    let lower = name.to_lowercase();
+    if lower.contains("wlan") || lower.contains("wi-fi") || lower.contains("wifi") {
+        1
+    } else if lower.contains("eth") || lower.contains("以太网") || lower.contains("en") {
+        2
+    } else {
+        3
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

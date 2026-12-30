@@ -79,7 +79,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use args::{SubAction, TestAction};
+    use args::{CoreAction, NetAction, SubAction, TestAction};
     use clap::Parser;
     use client::{
         APP_BIN_NAME, APP_IDENTIFIER, CTL_FILE_NAME, DEFAULT_START_TIMEOUT_SECS, DEV_APP_IDENTIFIER,
@@ -89,7 +89,10 @@ mod tests {
         clean_node_name, display_width, format_expire_time, format_relative_time, format_remaining_traffic,
         format_traffic_bytes,
     };
-    use handlers::{parse_proxy_toggle_target, render_status_lines};
+    use handlers::{
+        parse_proxy_toggle_target, render_core_status_lines, render_info_lines, render_net_status_lines,
+        render_status_lines,
+    };
     use help::Lang;
     use lifecycle::{find_dev_workspace_root_from, is_dev_workspace_root, resolve_app_executable_from};
     use mihomo_multi_lib::core::cli_manager::DEFAULT_CLI_ALIAS;
@@ -582,5 +585,144 @@ mod tests {
             format_relative_time(Some((now - 400 * 86_400) as u64), now, Lang::Zh),
             "1 年前"
         );
+    }
+
+    #[test]
+    fn parses_slice_02_commands_and_renders_output() {
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "core", "status"])
+                .expect("parse core status")
+                .command,
+            Commands::Core {
+                action: CoreAction::Status
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "core", "start"])
+                .expect("parse core start")
+                .command,
+            Commands::Core {
+                action: CoreAction::Start
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "core", "stop"])
+                .expect("parse core stop")
+                .command,
+            Commands::Core {
+                action: CoreAction::Stop
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "core", "restart"])
+                .expect("parse core restart")
+                .command,
+            Commands::Core {
+                action: CoreAction::Restart
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "net", "status"])
+                .expect("parse net status")
+                .command,
+            Commands::Net {
+                action: NetAction::Status
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "net", "check"])
+                .expect("parse net check")
+                .command,
+            Commands::Net {
+                action: NetAction::Check
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "info"]).expect("parse info").command,
+            Commands::Info
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "restart-admin"])
+                .expect("parse restart-admin")
+                .command,
+            Commands::RestartAdmin
+        ));
+
+        let plain = Palette::with_enabled(false);
+        let core_data = json!({
+            "running": true,
+            "pid": 4321,
+            "version": "Mihomo Meta v1.19.33 windows amd64",
+            "uptimeSeconds": 125,
+            "controllerPort": 9090,
+            "sidecarPath": "C:/core/mihomo.exe"
+        });
+        let core_out = render_core_status_lines(&core_data, Lang::Zh, plain).join("\n");
+        assert!(core_out.contains("4321"));
+        assert!(core_out.contains("v1.19.33"));
+        assert!(!core_out.contains("vMihomo"));
+        assert!(core_out.contains("2 分 5 秒"));
+        assert!(core_out.contains("127.0.0.1:9090"));
+
+        let now = 1_767_052_800_i64;
+        let net_data = json!({
+            "online": false,
+            "lastCheckedMs": ((now - 10) as u64) * 1000,
+            "consecutiveFailures": 3,
+            "offlineSinceMs": ((now - 60) as u64) * 1000
+        });
+        let net_out = render_net_status_lines(&net_data, now, Lang::En, plain).join("\n");
+        assert!(net_out.contains("offline"));
+        assert!(net_out.contains("3"));
+        assert!(net_out.contains("just now"));
+        assert!(net_out.contains("1m ago"));
+
+        let info_data = json!({
+            "version": "1.7.4",
+            "appDir": "C:/data",
+            "controllerUrl": "http://127.0.0.1:9998",
+            "coreRunning": true,
+            "lanIps": [
+                { "ip": "192.168.1.10", "name": "WLAN" },
+                { "ip": "172.20.0.1", "name": "WSL" }
+            ]
+        });
+        let info_out = render_info_lines(&info_data, Lang::En, plain).join("\n");
+        assert!(info_out.contains("C:/data"));
+        assert!(info_out.contains("http://127.0.0.1:9998"));
+        assert!(info_out.contains("192.168.1.10"));
+        assert!(info_out.contains("WLAN"));
+        assert!(info_out.contains("172.20.0.1"));
+    }
+
+    #[test]
+    fn localizes_slice_02_help_in_zh() {
+        let cmd = localize_command(Cli::command(), Lang::Zh);
+        let core_cmd = cmd.find_subcommand("core").expect("core subcommand");
+        assert_eq!(
+            core_cmd.get_about().map(|s| s.to_string()).as_deref(),
+            Some("管理 Mihomo 内核生命周期（不退出桌面端）")
+        );
+        assert!(core_cmd.get_after_help().is_some());
+        let restart_cmd = core_cmd.find_subcommand("restart").expect("core restart");
+        assert!(restart_cmd.get_about().unwrap().to_string().contains("重启"));
+
+        let net_cmd = cmd.find_subcommand("net").expect("net subcommand");
+        assert!(net_cmd.get_about().unwrap().to_string().contains("网络"));
+        assert!(
+            net_cmd
+                .find_subcommand("check")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("探测")
+        );
+
+        let info_cmd = cmd.find_subcommand("info").expect("info subcommand");
+        assert!(info_cmd.get_about().unwrap().to_string().contains("局域网 IP"));
+
+        let admin_cmd = cmd.find_subcommand("restart-admin").expect("restart-admin subcommand");
+        assert!(admin_cmd.get_about().unwrap().to_string().contains("管理员"));
     }
 }
