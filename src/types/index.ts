@@ -560,6 +560,7 @@ export interface NodeAnalyticsSummary {
   score: number
   grade: string
   confidence: 'high' | 'medium' | 'low' | string
+  isFrequent: boolean
   isCurrentlyTimedOut: boolean
   probeTotal: number
   probeSuccess: number
@@ -596,6 +597,8 @@ export interface NodeAnalyticsDashboard {
   windowHours: number
   weights: AvailabilityWeights
   totalNodes: number
+  frequentNodes: number
+  infrequentNodes: number
   healthyNodes: number
   warningNodes: number
   criticalNodes: number

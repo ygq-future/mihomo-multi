@@ -1679,7 +1679,11 @@ export const enUS: Record<TranslationKey, string> = {
   'analytics.weightsSaved': 'Weights saved and scores recalculated',
   'analytics.resetWeights': 'Reset Defaults',
   'analytics.kpiNodes': 'Tracked Nodes',
+  'analytics.frequentNode': 'Frequent',
+  'analytics.infrequentNode': 'Infrequent',
   'analytics.kpiAvgScore': 'Avg Health Score',
+  'analytics.kpiAvgScoreTooltip':
+    'Average availability score computed from frequent nodes only',
   'analytics.kpiTimeouts': 'Timeouts / Duration',
   'analytics.kpiConnErrors': 'Connection Errors',
   'analytics.kpiTraffic': 'Peak / Avg Speed',

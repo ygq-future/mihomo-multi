@@ -191,6 +191,7 @@ pub struct NodeAnalyticsSummary {
     pub grade: String,
     /// "high" | "medium" | "low"
     pub confidence: String,
+    pub is_frequent: bool,
     pub is_currently_timed_out: bool,
     pub probe_total: u64,
     pub probe_success: u64,
@@ -233,6 +234,8 @@ pub struct NodeAnalyticsDashboard {
     pub window_hours: u64,
     pub weights: AvailabilityWeights,
     pub total_nodes: usize,
+    pub frequent_nodes: usize,
+    pub infrequent_nodes: usize,
     pub healthy_nodes: usize,
     pub warning_nodes: usize,
     pub critical_nodes: usize,
@@ -662,6 +665,7 @@ impl NodeAnalyticsStore {
         };
 
         let mut summaries: Vec<NodeAnalyticsSummary> = Vec::with_capacity(snapshot_nodes.len());
+        let mut usage_inputs: Vec<NodeUsageInput> = Vec::with_capacity(snapshot_nodes.len());
         let mut timeline_map: BTreeMap<u64, TimelineAgg> = BTreeMap::new();
 
         for record in snapshot_nodes.values() {
@@ -782,11 +786,17 @@ impl NodeAnalyticsStore {
                 .cloned()
                 .collect();
 
+            usage_inputs.push(NodeUsageInput {
+                total_bytes: agg.total_upload_bytes.saturating_add(agg.total_download_bytes),
+                connection_samples: agg.connection_samples,
+                active_speed_samples: agg.active_speed_samples,
+            });
             summaries.push(NodeAnalyticsSummary {
                 node_name: record.node_name.clone(),
                 score,
                 grade,
                 confidence,
+                is_frequent: false,
                 is_currently_timed_out: record.active_timeout_since_ms.is_some(),
                 probe_total: agg.probe_total,
                 probe_success: agg.probe_success,
@@ -810,6 +820,11 @@ impl NodeAnalyticsStore {
             });
         }
 
+        let frequent_flags = classify_frequent_nodes(&usage_inputs);
+        for (summary, is_frequent) in summaries.iter_mut().zip(frequent_flags) {
+            summary.is_frequent = is_frequent;
+        }
+
         // Sort by score descending, then by node name ascending.
         summaries.sort_by(|a, b| {
             b.score
@@ -819,11 +834,13 @@ impl NodeAnalyticsStore {
         });
 
         let total_nodes = summaries.len();
+        let frequent_nodes = summaries.iter().filter(|n| n.is_frequent).count();
+        let infrequent_nodes = total_nodes.saturating_sub(frequent_nodes);
         let healthy_nodes = summaries.iter().filter(|n| n.score >= 80.0).count();
         let warning_nodes = summaries.iter().filter(|n| n.score >= 60.0 && n.score < 80.0).count();
         let critical_nodes = summaries.iter().filter(|n| n.score < 60.0).count();
-        let avg_score = if total_nodes > 0 {
-            summaries.iter().map(|n| n.score).sum::<f64>() / (total_nodes as f64)
+        let avg_score = if frequent_nodes > 0 {
+            summaries.iter().filter(|n| n.is_frequent).map(|n| n.score).sum::<f64>() / (frequent_nodes as f64)
         } else {
             0.0
         };
@@ -871,6 +888,8 @@ impl NodeAnalyticsStore {
             window_hours,
             weights,
             total_nodes,
+            frequent_nodes,
+            infrequent_nodes,
             healthy_nodes,
             warning_nodes,
             critical_nodes,
@@ -936,6 +955,101 @@ impl NodeAnalyticsStore {
         inner.last_persisted_at = now_ms;
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct NodeUsageInput {
+    total_bytes: u64,
+    connection_samples: u64,
+    active_speed_samples: u64,
+}
+
+/// Classifies nodes into frequent (`true`) and infrequent (`false`) using
+/// `log1p(MiB)` traffic normalization combined with `log1p` connection and
+/// active-speed shares, then exact 1D Otsu thresholding across all nodes.
+fn classify_frequent_nodes(inputs: &[NodeUsageInput]) -> Vec<bool> {
+    const WEIGHT_BYTES: f64 = 0.50;
+    const WEIGHT_CONN: f64 = 0.30;
+    const WEIGHT_SPEED: f64 = 0.20;
+    const BYTES_PER_MIB: f64 = 1024.0 * 1024.0;
+    const COHESION_RATIO: f64 = 0.70;
+
+    if inputs.is_empty() {
+        return Vec::new();
+    }
+
+    let max_bytes = inputs.iter().map(|i| i.total_bytes).max().unwrap_or(0);
+    let max_conn = inputs.iter().map(|i| i.connection_samples).max().unwrap_or(0);
+    let max_speed = inputs.iter().map(|i| i.active_speed_samples).max().unwrap_or(0);
+
+    let log_bytes_share = |val: u64, max_val: u64| -> f64 {
+        if val == 0 || max_val == 0 {
+            0.0
+        } else {
+            ((val as f64) / BYTES_PER_MIB).ln_1p() / ((max_val as f64) / BYTES_PER_MIB).ln_1p()
+        }
+    };
+    let log_count_share = |val: u64, max_val: u64| -> f64 {
+        if val == 0 || max_val == 0 {
+            0.0
+        } else {
+            (val as f64).ln_1p() / (max_val as f64).ln_1p()
+        }
+    };
+
+    let usage_scores: Vec<f64> = inputs
+        .iter()
+        .map(|i| {
+            if i.total_bytes == 0 && i.connection_samples == 0 && i.active_speed_samples == 0 {
+                0.0
+            } else {
+                WEIGHT_BYTES * log_bytes_share(i.total_bytes, max_bytes)
+                    + WEIGHT_CONN * log_count_share(i.connection_samples, max_conn)
+                    + WEIGHT_SPEED * log_count_share(i.active_speed_samples, max_speed)
+            }
+        })
+        .collect();
+
+    let active_count = usage_scores.iter().filter(|&&u| u > 0.0).count();
+    if active_count == 0 {
+        return vec![false; inputs.len()];
+    }
+    if active_count == 1 {
+        return usage_scores.into_iter().map(|u| u > 0.0).collect();
+    }
+
+    let mut sorted = usage_scores.clone();
+    sorted.sort_by(f64::total_cmp);
+
+    let min_score = sorted[0];
+    let max_score = sorted[sorted.len() - 1];
+    if active_count == sorted.len() && min_score >= max_score * COHESION_RATIO {
+        return vec![true; inputs.len()];
+    }
+
+    let n = sorted.len();
+    let total_sum: f64 = sorted.iter().sum();
+    let mut best_var = -1.0_f64;
+    let mut threshold = max_score;
+    let mut prefix_sum = 0.0_f64;
+
+    for k in 1..n {
+        prefix_sum += sorted[k - 1];
+        if (sorted[k] - sorted[k - 1]).abs() <= f64::EPSILON {
+            continue;
+        }
+        let w0 = k as f64;
+        let w1 = (n - k) as f64;
+        let mean0 = prefix_sum / w0;
+        let mean1 = (total_sum - prefix_sum) / w1;
+        let between_var = w0 * w1 * (mean1 - mean0) * (mean1 - mean0);
+        if between_var > best_var {
+            best_var = between_var;
+            threshold = sorted[k];
+        }
+    }
+
+    usage_scores.into_iter().map(|u| u > 0.0 && u >= threshold).collect()
 }
 
 #[derive(Default)]
@@ -1282,5 +1396,202 @@ mod tests {
         assert_eq!(dash2.total_timeouts, 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn classifies_frequent_nodes_with_log_otsu_across_all_nodes() {
+        let mb = 1024_u64 * 1024;
+        // 4 active workhorses + 4 idle nodes (24h pattern): all 4 active stay frequent.
+        let day_inputs = vec![
+            NodeUsageInput {
+                total_bytes: 752 * mb,
+                connection_samples: 351_105,
+                active_speed_samples: 4_599,
+            },
+            NodeUsageInput {
+                total_bytes: 688 * mb,
+                connection_samples: 29_638,
+                active_speed_samples: 1_762,
+            },
+            NodeUsageInput {
+                total_bytes: 310 * mb,
+                connection_samples: 321_427,
+                active_speed_samples: 15_235,
+            },
+            NodeUsageInput {
+                total_bytes: 310 * mb,
+                connection_samples: 25_347,
+                active_speed_samples: 74,
+            },
+            NodeUsageInput {
+                total_bytes: 0,
+                connection_samples: 0,
+                active_speed_samples: 0,
+            },
+            NodeUsageInput {
+                total_bytes: 0,
+                connection_samples: 0,
+                active_speed_samples: 0,
+            },
+            NodeUsageInput {
+                total_bytes: 0,
+                connection_samples: 0,
+                active_speed_samples: 0,
+            },
+            NodeUsageInput {
+                total_bytes: 0,
+                connection_samples: 0,
+                active_speed_samples: 0,
+            },
+        ];
+        assert_eq!(
+            classify_frequent_nodes(&day_inputs),
+            vec![true, true, true, true, false, false, false, false]
+        );
+
+        // 30d pattern: 1 very heavy (26.7 GB) + 3 regular (1-6 GB) + light tail (<220 MB).
+        let month_inputs = vec![
+            NodeUsageInput {
+                total_bytes: 26_700 * mb,
+                connection_samples: 7_736_309,
+                active_speed_samples: 102_410,
+            },
+            NodeUsageInput {
+                total_bytes: 6_100 * mb,
+                connection_samples: 3_078_194,
+                active_speed_samples: 57_934,
+            },
+            NodeUsageInput {
+                total_bytes: 2_100 * mb,
+                connection_samples: 89_227,
+                active_speed_samples: 4_270,
+            },
+            NodeUsageInput {
+                total_bytes: 1_100 * mb,
+                connection_samples: 690_912,
+                active_speed_samples: 31_127,
+            },
+            NodeUsageInput {
+                total_bytes: 220 * mb,
+                connection_samples: 71_453,
+                active_speed_samples: 2_471,
+            },
+            NodeUsageInput {
+                total_bytes: 165 * mb,
+                connection_samples: 157_928,
+                active_speed_samples: 567,
+            },
+            NodeUsageInput {
+                total_bytes: 53 * mb,
+                connection_samples: 13_535,
+                active_speed_samples: 262,
+            },
+            NodeUsageInput {
+                total_bytes: 9 * mb,
+                connection_samples: 18_765,
+                active_speed_samples: 969,
+            },
+            NodeUsageInput {
+                total_bytes: mb,
+                connection_samples: 5_690,
+                active_speed_samples: 10,
+            },
+        ];
+        assert_eq!(
+            classify_frequent_nodes(&month_inputs),
+            vec![true, true, true, true, false, false, false, false, false]
+        );
+    }
+
+    #[test]
+    fn keeps_homogeneous_active_cluster_frequent_and_zero_traffic_infrequent() {
+        let mb = 1024_u64 * 1024;
+        let homogeneous = vec![
+            NodeUsageInput {
+                total_bytes: 1_000 * mb,
+                connection_samples: 300,
+                active_speed_samples: 120,
+            },
+            NodeUsageInput {
+                total_bytes: 850 * mb,
+                connection_samples: 260,
+                active_speed_samples: 110,
+            },
+            NodeUsageInput {
+                total_bytes: 700 * mb,
+                connection_samples: 220,
+                active_speed_samples: 95,
+            },
+        ];
+        assert_eq!(classify_frequent_nodes(&homogeneous), vec![true, true, true]);
+
+        let all_idle = vec![
+            NodeUsageInput {
+                total_bytes: 0,
+                connection_samples: 0,
+                active_speed_samples: 0,
+            },
+            NodeUsageInput {
+                total_bytes: 0,
+                connection_samples: 0,
+                active_speed_samples: 0,
+            },
+        ];
+        assert_eq!(classify_frequent_nodes(&all_idle), vec![false, false]);
+    }
+
+    #[test]
+    fn dashboard_avg_score_uses_only_frequent_nodes() {
+        let tmp = std::env::temp_dir().join(format!("mhm_analytics_freq_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let store = NodeAnalyticsStore::new(&tmp);
+        let t0 = now_epoch_ms().saturating_sub(20_000);
+
+        let make_snap = |node: &str, down: u64| -> ConnectionSnapshot {
+            serde_json::from_value(serde_json::json!({
+                "downloadTotal": down,
+                "uploadTotal": 0,
+                "memory": 0,
+                "connections": [{
+                    "id": format!("c-{node}"),
+                    "metadata": {
+                        "network": "tcp",
+                        "type": "Mixed",
+                        "sourceIP": "127.0.0.1",
+                        "destinationIP": "1.1.1.1",
+                        "sourcePort": "1000",
+                        "destinationPort": "443",
+                        "host": "example.com",
+                        "inboundPort": "7890"
+                    },
+                    "upload": 0,
+                    "download": down,
+                    "start": "",
+                    "chains": [node, "fallback-7890"],
+                    "rule": "IN-PORT",
+                    "rulePayload": "7890"
+                }]
+            }))
+            .expect("valid connection snapshot")
+        };
+
+        store.record_connection_snapshot_at(&make_snap("FREQ-01", 0), t0);
+        store.record_connection_snapshot_at(&make_snap("FREQ-01", 50 * 1024 * 1024), t0 + 2_000);
+        store.record_latency_sample_at("FREQ-01", Some(40), t0 + 2_000);
+        store.record_latency_sample_at("IDLE-01", Some(500), t0 + 2_000);
+        store.record_latency_sample_at("IDLE-01", None, t0 + 4_000);
+
+        let dashboard = store.build_dashboard(24, None);
+        assert_eq!(dashboard.total_nodes, 2);
+        assert_eq!(dashboard.frequent_nodes, 1);
+        assert_eq!(dashboard.infrequent_nodes, 1);
+
+        let freq = dashboard.nodes.iter().find(|n| n.node_name == "FREQ-01").unwrap();
+        let idle = dashboard.nodes.iter().find(|n| n.node_name == "IDLE-01").unwrap();
+        assert!(freq.is_frequent);
+        assert!(!idle.is_frequent);
+        assert!((dashboard.avg_score - freq.score).abs() < 0.05);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

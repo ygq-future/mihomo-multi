@@ -666,6 +666,8 @@ export const mockApi = {
     windowHours,
     weights: { ...weights },
     totalNodes: 0,
+    frequentNodes: 0,
+    infrequentNodes: 0,
     healthyNodes: 0,
     warningNodes: 0,
     criticalNodes: 0,

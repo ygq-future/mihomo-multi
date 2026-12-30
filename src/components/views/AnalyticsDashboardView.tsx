@@ -57,6 +57,8 @@ function formatDurationMs(ms: number): string {
   return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`
 }
 
+const FREQUENT_NODE_TEXT_CLASS = 'text-cyan-600 dark:text-cyan-300'
+
 function scoreColorClass(score: number): string {
   if (score >= 85) return 'text-emerald-500'
   if (score >= 70) return 'text-blue-500'
@@ -702,10 +704,22 @@ export const AnalyticsDashboardView: React.FC = () => {
             <span>{t('analytics.kpiNodes')}</span>
             <BarChart3 className="w-3.5 h-3.5 text-primary" />
           </div>
-          <div className="mt-1.5 text-xl font-bold text-foreground tabular-nums">
-            {dashboard?.totalNodes ?? 0}
+          <div className="mt-1.5 flex items-baseline gap-2 tabular-nums">
+            <span className="text-xl font-bold text-foreground">
+              {dashboard?.totalNodes ?? 0}
+            </span>
+            <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+              <span className={FREQUENT_NODE_TEXT_CLASS}>
+                {t('analytics.frequentNode')} {dashboard?.frequentNodes ?? 0}
+              </span>
+              <span className="mx-1 text-border">/</span>
+              <span>
+                {t('analytics.infrequentNode')}{' '}
+                {dashboard?.infrequentNodes ?? 0}
+              </span>
+            </span>
           </div>
-          <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
             <span className="text-emerald-500">
               {t('analytics.healthy')} {dashboard?.healthyNodes ?? 0}
             </span>
@@ -718,7 +732,10 @@ export const AnalyticsDashboardView: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-lg border border-border bg-card/80 p-3.5">
+        <div
+          className="rounded-lg border border-border bg-card/80 p-3.5"
+          title={t('analytics.kpiAvgScoreTooltip')}
+        >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{t('analytics.kpiAvgScore')}</span>
             <Gauge className="w-3.5 h-3.5 text-emerald-500" />
@@ -792,8 +809,15 @@ export const AnalyticsDashboardView: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
             {/* Ranking Bar Chart */}
             <div className="lg:col-span-4 rounded-lg border border-border bg-card/80 p-3.5 flex flex-col">
-              <div className="text-xs font-semibold text-foreground mb-2.5">
-                {t('analytics.rankingTitle')}
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <span className="text-xs font-semibold text-foreground">
+                  {t('analytics.rankingTitle')}
+                </span>
+                <span
+                  className={`text-[10px] font-medium shrink-0 ${FREQUENT_NODE_TEXT_CLASS}`}
+                >
+                  {t('analytics.frequentNode')}
+                </span>
               </div>
               <div className="space-y-2 flex-1 overflow-y-auto max-h-[240px] pr-1">
                 {dashboard.nodes.slice(0, 10).map((node) => {
@@ -810,7 +834,13 @@ export const AnalyticsDashboardView: React.FC = () => {
                       }`}
                     >
                       <div className="flex items-center justify-between text-xs mb-1 gap-2">
-                        <span className="truncate font-medium text-foreground">
+                        <span
+                          className={`truncate font-medium ${
+                            node.isFrequent
+                              ? FREQUENT_NODE_TEXT_CLASS
+                              : 'text-foreground'
+                          }`}
+                        >
                           {node.nodeName}
                         </span>
                         <span
@@ -944,9 +974,16 @@ export const AnalyticsDashboardView: React.FC = () => {
           {/* Full Multi-Dimensional Node Table */}
           <div className="rounded-lg border border-border bg-card/80 overflow-hidden">
             <div className="px-3.5 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground">
-                {t('analytics.tableTitle')} ({filteredNodes.length})
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-foreground">
+                  {t('analytics.tableTitle')} ({filteredNodes.length})
+                </span>
+                <span
+                  className={`text-[10px] font-medium ${FREQUENT_NODE_TEXT_CLASS}`}
+                >
+                  {t('analytics.frequentNode')}
+                </span>
+              </div>
               <div className="w-56">
                 <Input
                   value={search}
@@ -1014,7 +1051,15 @@ export const AnalyticsDashboardView: React.FC = () => {
                             <Badge variant={gradeBadgeVariant(node.grade)}>
                               {node.grade}
                             </Badge>
-                            <span className="truncate">{node.nodeName}</span>
+                            <span
+                              className={`truncate ${
+                                node.isFrequent
+                                  ? FREQUENT_NODE_TEXT_CLASS
+                                  : 'text-foreground'
+                              }`}
+                            >
+                              {node.nodeName}
+                            </span>
                           </div>
                         </td>
                         <td
