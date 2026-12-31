@@ -200,7 +200,7 @@ Blocked by: Slice 04
 
 ## Slice 07: 延迟缓存、测速取消与下载测速（`test` 增强 + `speed`）
 
-Status: pending
+Status: done
 Blocked by: Slice 02
 
 ### What to build
@@ -210,13 +210,13 @@ Blocked by: Slice 02
 
 ### Acceptance Criteria
 
-- [ ] `mm test cache` 支持按关键词/可用状态筛选与 `--json` 输出；`mm test cache clear` 清空缓存；`mm test cancel` 中止当前批次延迟测速
-- [ ] `mm speed sources` 列出内置下载测速源（`cloudflare`/`google`/`microsoft`/`ovh` 及 `auto`）
-- [ ] `mm speed node <name>` 与 `mm speed port <port>` 支持 `--source`、`--max-bytes`、`--max-duration-ms`、`--json`，遵守内核内置的上下限校验
-- [ ] `mm speed cancel` 可取消正在运行的下载测速
-- [ ] 全部子命令具备完整中英 `--help`（含单位与默认值说明）
-- [ ] 单元测试 + `ctl_server` 路由测试通过
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑 `mm-dev test cache --json`、`mm-dev speed sources --json` 与一次小上限（如 `--max-bytes 1048576 --max-duration-ms 5000`）的下载测速验证
+- [x] `mm test cache` 支持按关键词/可用状态筛选与 `--json` 输出；`mm test cache clear` 清空缓存；`mm test cancel` 中止当前批次延迟测速
+- [x] `mm speed sources` 列出内置下载测速源（`cloudflare`/`google`/`microsoft`/`ovh` 及 `auto`）
+- [x] `mm speed node <name>` 与 `mm speed port <port>` 支持 `--source`、`--max-bytes`、`--max-duration-ms`、`--json`，遵守内核内置的上下限校验
+- [x] `mm speed cancel` 可取消正在运行的下载测速
+- [x] 全部子命令具备完整中英 `--help`（含单位与默认值说明）
+- [x] 单元测试 + `ctl_server` 路由测试通过
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑 `mm-dev test cache --json`、`mm-dev speed sources --json` 与一次小上限（如 `--max-bytes 1048576 --max-duration-ms 5000`）的下载测速验证
 
 ---
 

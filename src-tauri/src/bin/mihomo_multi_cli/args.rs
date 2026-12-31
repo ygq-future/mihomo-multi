@@ -142,6 +142,15 @@ pub enum Commands {
         action: NodeAction,
     },
 
+    /// Run download throughput speed tests against a node or listener port
+    #[command(
+        after_help = "Sources: auto, cloudflare, google, microsoft, ovh\nLimits: --max-bytes 1048576..=1073741824 (default 104857600, 0=unlimited), --max-duration-ms 1000..=60000 (default 8000)\n\nExamples:\n  mm speed sources\n  mm speed port 17890 --source cloudflare --max-bytes 1048576 --max-duration-ms 5000\n  mm speed node \"HK 01\" --sub Work --max-duration-ms 5000\n  mm speed cancel"
+    )]
+    Speed {
+        #[command(subcommand)]
+        action: SpeedAction,
+    },
+
     /// Latency test for a single node, a subscription, or a listener port
     #[command(args_conflicts_with_subcommands = true)]
     Test {
@@ -894,6 +903,63 @@ pub enum TestAction {
         #[arg(long)]
         concurrency: Option<usize>,
     },
+
+    /// Inspect or clear cached node latencies (pass "clear" to wipe cache)
+    Cache {
+        /// Optional action: pass "clear" to wipe cached latencies
+        action: Option<String>,
+        /// Optional node name keyword filter
+        #[arg(long, short = 'q')]
+        query: Option<String>,
+        /// Availability filter: all, ok, or timeout
+        #[arg(long, default_value = "all")]
+        status: String,
+    },
+
+    /// Cancel an active batch latency test
+    Cancel,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SpeedAction {
+    /// List built-in download speed test sources and limits
+    Sources,
+
+    /// Measure download speed through a proxy node
+    Node {
+        /// Node name (or DIRECT)
+        name: String,
+        /// Optional subscription name or ID to disambiguate duplicate names
+        #[arg(long)]
+        sub: Option<String>,
+        /// Speed test source: auto, cloudflare, google, microsoft, ovh (default: auto)
+        #[arg(long)]
+        source: Option<String>,
+        /// Max download bytes: 1048576..=1073741824 (default: 104857600 = 100 MiB, 0 = unlimited)
+        #[arg(long)]
+        max_bytes: Option<u64>,
+        /// Max test duration in ms: 1000..=60000 (default: 8000)
+        #[arg(long)]
+        max_duration_ms: Option<u64>,
+    },
+
+    /// Measure download speed through an enabled port listener
+    Port {
+        /// Listening port number
+        port: u16,
+        /// Speed test source: auto, cloudflare, google, microsoft, ovh (default: auto)
+        #[arg(long)]
+        source: Option<String>,
+        /// Max download bytes: 1048576..=1073741824 (default: 104857600 = 100 MiB, 0 = unlimited)
+        #[arg(long)]
+        max_bytes: Option<u64>,
+        /// Max test duration in ms: 1000..=60000 (default: 8000)
+        #[arg(long)]
+        max_duration_ms: Option<u64>,
+    },
+
+    /// Cancel an active download speed test
+    Cancel,
 }
 
 #[derive(Args, Debug)]

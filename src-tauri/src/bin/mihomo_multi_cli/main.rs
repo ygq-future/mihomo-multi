@@ -7,6 +7,7 @@ mod lifecycle;
 mod port_handlers;
 mod res_handlers;
 mod rule_handlers;
+mod speed_handlers;
 
 use args::{Cli, Commands};
 use clap::{CommandFactory, FromArgMatches};
@@ -1169,5 +1170,65 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(add_after.contains("domain-suffix") && add_after.contains("ip-cidr"));
+    }
+
+    #[test]
+    fn parses_slice_07_speed_and_test_cache_commands() {
+        use args::SpeedAction;
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "test", "cache", "--status", "ok", "-q", "HK"])
+                .expect("test cache")
+                .command,
+            Commands::Test {
+                action: Some(TestAction::Cache { status, .. }),
+                ..
+            } if status == "ok"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "test", "cancel"])
+                .expect("test cancel")
+                .command,
+            Commands::Test {
+                action: Some(TestAction::Cancel),
+                ..
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "mm",
+                "speed",
+                "port",
+                "17890",
+                "--source",
+                "cloudflare",
+                "--max-bytes",
+                "1048576",
+                "--max-duration-ms",
+                "5000",
+            ])
+            .expect("speed port")
+            .command,
+            Commands::Speed {
+                action: SpeedAction::Port {
+                    port: 17890,
+                    max_bytes: Some(1_048_576),
+                    max_duration_ms: Some(5000),
+                    ..
+                }
+            }
+        ));
+        let cmd = localize_command(Cli::command(), Lang::Zh);
+        let speed_cmd = cmd.find_subcommand("speed").expect("speed cmd");
+        assert!(speed_cmd.get_about().unwrap().to_string().contains("下载"));
+        let port_help = speed_cmd
+            .find_subcommand("port")
+            .unwrap()
+            .get_arguments()
+            .find(|a| a.get_id() == "max_bytes")
+            .unwrap()
+            .get_help()
+            .unwrap()
+            .to_string();
+        assert!(port_help.contains("1048576"));
     }
 }

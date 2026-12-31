@@ -112,7 +112,8 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
             "disable" => Some("停用指定端口监听并热重载 Mihomo"),
             "sub" => Some("管理订阅（列表、详情、新增、编辑、启停、删除、更新与自动更新器）"),
             "node" => Some("代理节点查询"),
-            "test" => Some("对单个节点、订阅或端口映射进行延迟测速"),
+            "speed" => Some("对指定节点或监听端口执行下载吞吐测速"),
+            "test" => Some("对单个节点、订阅、端口映射进行延迟测速或管理延迟缓存"),
             "sysproxy" => Some("查看、启用或关闭系统代理"),
             "tun" => Some("查看、启用或关闭 TUN 虚拟网卡模式"),
             "env" => Some("查看当前终端代理环境变量或绑定端口"),
@@ -258,6 +259,22 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
             ("test ports", "url") => Some("自定义测速 URL"),
             ("test ports", "timeout") => Some("超时时间（毫秒）"),
             ("test ports", "concurrency") => Some("最大并发探测数"),
+            ("test cache", "action") => Some("可选操作：传入 clear 清空延迟缓存"),
+            ("test cache", "query") => Some("按节点名称关键词筛选"),
+            ("test cache", "status") => Some("可用状态筛选：all、ok 或 timeout（默认 all）"),
+            ("speed node", "name") => Some("节点名称（或 DIRECT）"),
+            ("speed node", "sub") => Some("可选订阅名称或 ID（用于区分同名节点）"),
+            ("speed node", "source") => Some("测速源：auto、cloudflare、google、microsoft、ovh（默认 auto）"),
+            ("speed node", "max_bytes") => {
+                Some("最大下载字节数：1048576..=1073741824（默认 104857600 即 100 MiB，0 为不限）")
+            }
+            ("speed node", "max_duration_ms") => Some("最长测速时长（毫秒）：1000..=60000（默认 8000）"),
+            ("speed port", "port") => Some("已启用的监听端口号"),
+            ("speed port", "source") => Some("测速源：auto、cloudflare、google、microsoft、ovh（默认 auto）"),
+            ("speed port", "max_bytes") => {
+                Some("最大下载字节数：1048576..=1073741824（默认 104857600 即 100 MiB，0 为不限）")
+            }
+            ("speed port", "max_duration_ms") => Some("最长测速时长（毫秒）：1000..=60000（默认 8000）"),
             ("sub show", "target") => Some("订阅 ID、ID 前缀（≥6 位）或名称"),
             ("sub add-remote", "name") => Some("订阅显示名称"),
             ("sub add-remote", "url") => Some("远程订阅 URL（http:// 或 https://）"),
@@ -326,6 +343,9 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
             ),
             "rule add" => Some(
                 "匹配类型: domain-suffix, domain, domain-regex, domain-keyword, ip-cidr\n目标类型: direct, port (--target-port), node (--target-sub + --target-node)\n\n示例:\n  mm rule add --global --preset openai --target port --target-port 17890\n  mm rule add --port 17890 --name MySite --match domain-suffix --payload example.com --payload example.org --target direct",
+            ),
+            "speed" => Some(
+                "测速源: auto, cloudflare, google, microsoft, ovh\n上限: --max-bytes 1048576..=1073741824（默认 104857600，0 为不限），--max-duration-ms 1000..=60000（默认 8000）\n\n示例:\n  mm speed sources\n  mm speed port 17890 --source cloudflare --max-bytes 1048576 --max-duration-ms 5000\n  mm speed node \"HK 01\" --sub Work --max-duration-ms 5000\n  mm speed cancel",
             ),
             "res" => Some(
                 "示例:\n  mm res list\n  mm res show US-Home\n  mm res add --name US-Home --protocol socks5 --server proxy.example.com --port 1080 --username user --password pass\n  mm res test --res US-Home --sub Work --node HK-01\n  mm res test --upstream-sub Work --upstream-node HK-01 --exit-node JP-01",
@@ -421,6 +441,12 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
             ("port", "history") => Some("查看或清空端口进程使用历史（传入 clear 清空）"),
             ("test", "port") => Some("测试端口映射延迟（主节点与/或备用节点）"),
             ("test", "ports") => Some("批量测试全部已启用端口映射的延迟"),
+            ("test", "cache") => Some("查看或清空节点延迟缓存（传入 clear 清空）"),
+            ("test", "cancel") => Some("取消正在进行的延迟测速批次"),
+            ("speed", "sources") => Some("列出内置下载测速源与默认值/上下限"),
+            ("speed", "node") => Some("通过指定代理节点执行下载测速"),
+            ("speed", "port") => Some("通过已启用监听端口执行下载测速"),
+            ("speed", "cancel") => Some("取消正在进行的下载测速"),
             _ => None,
         }
     };

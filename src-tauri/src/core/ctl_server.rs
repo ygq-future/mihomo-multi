@@ -561,6 +561,13 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("POST", "/v1/test/sub") => handle_test_sub(req, state).await,
         ("POST", "/v1/test/port") => handle_test_port(req, state).await,
         ("POST", "/v1/test/ports") => crate::core::ctl_ports::handle_test_ports(req, state).await,
+        ("GET", "/v1/test/cache") => crate::core::ctl_speed::handle_get_test_cache(req, state),
+        ("POST", "/v1/test/cache/clear") => crate::core::ctl_speed::handle_clear_test_cache(state).await,
+        ("POST", "/v1/test/cancel") => crate::core::ctl_speed::handle_cancel_test(state),
+        ("GET", "/v1/speed/sources") => crate::core::ctl_speed::handle_speed_sources(),
+        ("POST", "/v1/speed/node") => crate::core::ctl_speed::handle_speed_node(req, state).await,
+        ("POST", "/v1/speed/port") => crate::core::ctl_speed::handle_speed_port(req, state).await,
+        ("POST", "/v1/speed/cancel") => crate::core::ctl_speed::handle_speed_cancel(),
         ("GET", "/v1/sysproxy") => HttpResponse::ok(&state.build_system_proxy_status()),
         ("POST", "/v1/sysproxy") => handle_set_sysproxy(req, state).await,
         ("GET", "/v1/tun") => HttpResponse::ok(&state.build_tun_status()),
@@ -2400,6 +2407,68 @@ mod tests {
             .await
             .starts_with("HTTP/1.1 200 OK")
         );
+
+        handle.shutdown();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn ctl_server_test_cache_cancel_and_speed_routes() {
+        let temp_dir = std::env::temp_dir().join(format!("mhm-ctl-speed-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let state = AppState::new(temp_dir.clone());
+        state.latency_probe.set_latency("Node-OK", Some(120));
+        state.latency_probe.set_latency("Node-Timeout", None);
+
+        let mut handle = start_ctl_server(state).await.expect("start ctl server");
+        let ctl_port = handle.info.port;
+        let token = handle.info.token.clone();
+
+        let get =
+            |path: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+        let post = |path: &str, body: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+
+        let cache_all = send_raw(ctl_port, &get("/v1/test/cache")).await;
+        assert!(cache_all.starts_with("HTTP/1.1 200 OK"));
+        assert!(cache_all.contains("Node-OK") && cache_all.contains("Node-Timeout"));
+
+        let cache_ok = send_raw(ctl_port, &get("/v1/test/cache?status=ok")).await;
+        assert!(cache_ok.contains("Node-OK") && !cache_ok.contains("Node-Timeout"));
+
+        let cache_bad = send_raw(ctl_port, &get("/v1/test/cache?status=bogus")).await;
+        assert!(cache_bad.starts_with("HTTP/1.1 400 Bad Request"));
+
+        let cleared = send_raw(ctl_port, &post("/v1/test/cache/clear", "{}")).await;
+        assert!(cleared.starts_with("HTTP/1.1 200 OK"));
+        let after_clear = send_raw(ctl_port, &get("/v1/test/cache")).await;
+        assert!(after_clear.contains("\"total\":0"));
+
+        let cancelled = send_raw(ctl_port, &post("/v1/test/cancel", "{}")).await;
+        assert!(cancelled.starts_with("HTTP/1.1 200 OK"));
+
+        let sources = send_raw(ctl_port, &get("/v1/speed/sources")).await;
+        assert!(sources.starts_with("HTTP/1.1 200 OK"));
+        assert!(sources.contains("\"cloudflare\"") && sources.contains("\"auto\""));
+
+        // Invalid limits rejected with 400
+        let bad_bytes = send_raw(ctl_port, &post("/v1/speed/port", r#"{"port":17890,"maxBytes":10}"#)).await;
+        assert!(bad_bytes.starts_with("HTTP/1.1 400 Bad Request"));
+
+        let bad_dur = send_raw(
+            ctl_port,
+            &post("/v1/speed/port", r#"{"port":17890,"maxDurationMs":100}"#),
+        )
+        .await;
+        assert!(bad_dur.starts_with("HTTP/1.1 400 Bad Request"));
+
+        // Speed cancel always returns 200
+        let speed_cancel = send_raw(ctl_port, &post("/v1/speed/cancel", "{}")).await;
+        assert!(speed_cancel.starts_with("HTTP/1.1 200 OK"));
 
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&temp_dir);

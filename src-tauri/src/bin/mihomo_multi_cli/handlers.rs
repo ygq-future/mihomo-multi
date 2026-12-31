@@ -1035,6 +1035,9 @@ pub fn run_ctl_command(
                 print_table(&["#", "NODE", "PROTO", "SUBSCRIPTION", "DELAY"], &rows, palette);
             }
         },
+        Commands::Speed { action } => {
+            crate::speed_handlers::handle_speed_command(action, client, cli.json, lang, palette)?;
+        }
         Commands::Test {
             target,
             url,
@@ -1189,6 +1192,20 @@ pub fn run_ctl_command(
                         print_table(&["NODE", "DELAY", "ERROR"], &rows, palette);
                     }
                 }
+            }
+            Some(TestAction::Cache { action, query, status }) => {
+                crate::speed_handlers::handle_test_cache(
+                    action.as_deref(),
+                    query.as_deref(),
+                    &status,
+                    client,
+                    cli.json,
+                    lang,
+                    palette,
+                )?;
+            }
+            Some(TestAction::Cancel) => {
+                crate::speed_handlers::handle_test_cancel(client, cli.json, lang, palette)?;
             }
         },
         Commands::Sysproxy { target } => {

@@ -1888,7 +1888,7 @@ pub async fn query_direct_egress_info(port: Option<u16>, timeout_ms: Option<u64>
         .map_err(|e| e.to_string())
 }
 
-async fn with_node_probe_channel<T, F, Fut>(
+pub(crate) async fn with_node_probe_channel<T, F, Fut>(
     state: &AppState,
     node_name: &str,
     profile_id: Option<&str>,

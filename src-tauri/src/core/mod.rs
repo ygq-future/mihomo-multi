@@ -10,6 +10,7 @@ pub mod ctl_ports;
 pub mod ctl_res;
 pub mod ctl_rules;
 pub mod ctl_server;
+pub mod ctl_speed;
 pub mod download_speed_test;
 pub mod drift_guard;
 pub mod egress_probe;
