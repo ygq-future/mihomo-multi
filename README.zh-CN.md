@@ -126,7 +126,8 @@
 
 ### 5. 全功能终端 CLI（`mm`）
 - **随包分发与脚本友好**：内置独立可执行文件 `mihomo-multi-cli`（Windows 安装器自动注册与清理 `PATH`，支持在设置中自定义 CLI 别名）；提供 `--json` 结构化输出、与主界面/托盘统一的中英双语帮助，以及 CLI 变更实时同步至前端界面。
-- **覆盖全链路操作**：支持 `start` / `stop` / `status` / `list` / `enable` / `disable`、`sub`、`node`（支持模糊筛选与一致全局索引）、`test`、`sysproxy`、`tun`、`env`、`ip`、`copy`、`init`、`lang`、`update` 等完整命令。
+- **与桌面端 UI 全功能对齐**：覆盖生命周期与信息（`start` / `stop` / `status` / `show` / `core` / `net` / `info` / `restart-admin`）、端口与路由（`list` / `enable` / `disable` / `port` / `res` / `rule`）、订阅与节点（`sub` / `node`）、诊断与测速（`test` / `speed` / `ip` / `quality` / `unlock`）、可观测性（`conn` / `sniff` / `analytics`）、系统设置（`config` / `sysproxy` / `tun` / `env` / `ruleset` / `uwp` / `cli`）以及效率工具（`copy` / `init` / `lang` / `update`）。
+- **AI 友好与离线配置**：提供 `mm schema`（支持 `--lang zh-CN|en-US`）从真实 `clap` 命令树动态导出完整自描述 JSON；`mm config list|get|set` 覆盖 `AppConfig` 全部字段（含主题/亚克力/壁纸等皮肤字段），在线修改广播 `app:config-changed` 实时同步 UI，桌面端未运行时自动回退为安全校验后的离线 `config.json` 读写。
 - **Shell 无缝集成**：通过 `mm init` 输出 `pwsh` / `bash` / `zsh` / `cmd` 集成片段，使 `mm env [port]` 可直接作用于当前终端会话。
 
 ### 6. 原生多级托盘直控

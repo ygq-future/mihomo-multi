@@ -1214,7 +1214,7 @@ pub fn run_ctl_command(
                 crate::speed_handlers::handle_test_cancel(client, cli.json, lang, palette)?;
             }
         },
-        Commands::Config { .. } => unreachable!("handled before CtlClient::discover"),
+        Commands::Config { .. } | Commands::Schema => unreachable!("handled before CtlClient::discover"),
         Commands::Ruleset { action } => {
             crate::settings_handlers::handle_ruleset_command(&action, client, cli.json, lang, palette)?;
         }

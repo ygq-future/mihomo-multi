@@ -327,7 +327,32 @@ jobs:
 
 ---
 
-## 五、 总结与就绪状态
+## 五、 本地控制面与终端 CLI 架构（`ctl_server` / `mm`）
+
+为实现桌面端 UI 与终端 CLI 的完整能力对齐且避免双份业务逻辑漂移，后端采用以下分层：
+
+1. **共享业务层（SSOT）**：
+   - `AppState`（`src-tauri/src/state.rs`）与 `core/*` 模块（`config_fields.rs`、`preset_services.rs`、`port_router.rs`、`node_analytics.rs`、`sysproxy.rs` 等）承载所有校验、热重载、回滚与持久化逻辑；
+   - `commands.rs`（Tauri IPC）与 `ctl_*`（本地 HTTP 控制面）均只做参数解析与薄委托。
+2. **模块化本地控制面（`127.0.0.1` + Bearer Token 鉴权）**：
+   - `ctl_server.rs`：鉴权、通用路由（`status` / `show` / `core` / `net` / `info` / `restart-admin` / `subs` / `nodes` / `test` / `sysproxy` / `tun` / `env` / `lang`）；
+   - `ctl_ports.rs`：端口监听 CRUD、容灾/主备互换/漂移/历史与 `test/ports`；
+   - `ctl_res.rs`：住宅代理 CRUD（严格脱敏密码）与链式/双跳测速；
+   - `ctl_rules.rs`：共享预设服务（`shared/preset-services.json`）、全局/端口规则 CRUD、排序与单规则测试；
+   - `ctl_speed.rs`：延迟缓存、测速取消与下载吞吐测速；
+   - `ctl_probe.rs`：出口 IP（端口/直连/节点）、IP 纯净度（含单源重试）与流媒体/AI 解锁探测；
+   - `ctl_obs.rs`：活跃连接、嗅探访问日志与 7 维节点可用性分析；
+   - `ctl_settings.rs`：全局配置（含皮肤字段）、Bypass 列表、环境变量同步、MRS 规则库、内核升级、UWP 回环豁免与 CLI 管理。
+3. **运行中与离线 UI 状态对齐**：
+   - 桌面端运行中通过 `mm config set` 或 `mm lang` 修改设置时，后端分别广播 `app:config-changed` 与 `app:language-changed`，`src/App.tsx` 监听并立即调用 `fetchConfig()` / `setLocale()` 同步界面；
+   - 桌面端未运行时，`mm config list|get|set` 复用 `config_fields.rs` 直接原子读写目标数据目录（`--data-dir` / `MIHOMO_MULTI_DATA_DIR`）的 `config.json`，并保护由专用命令托管的字段（如 `uwpAutoExempt`、`envProxy*`、`systemProxy*`、`tun*`、`globalRules`、`residentialProxies`）。
+4. **模块化 CLI 与动态 Schema**：
+   - `src-tauri/src/bin/mihomo_multi_cli/` 按业务域拆分（`args` / `help` / `client` / `format` / `handlers` / `lifecycle` / `port_handlers` / `res_handlers` / `rule_handlers` / `speed_handlers` / `probe_handlers` / `obs_handlers` / `settings_handlers` / `schema` / `main`）；
+   - `mm schema` 直接遍历 `clap::Command`（经 `localize_command` 本地化后）动态导出全部层级命令、别名、参数约束与示例，确保文档与真实实现永不漂移。
+
+---
+
+## 六、 总结与就绪状态
 
 至此，本项目的：
 1. **领域模型与术语边界 (`CONTEXT.md`)**；

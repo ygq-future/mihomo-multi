@@ -297,7 +297,7 @@ Blocked by: Slice 02
 
 ## Slice 11: AI 自描述 Schema、活文档同步与全量质量门禁收尾
 
-Status: pending
+Status: done
 Blocked by: Slice 03, Slice 04, Slice 05, Slice 06, Slice 07, Slice 08, Slice 09, Slice 10
 
 ### What to build
@@ -308,8 +308,8 @@ Blocked by: Slice 03, Slice 04, Slice 05, Slice 06, Slice 07, Slice 08, Slice 09
 
 ### Acceptance Criteria
 
-- [ ] `mm schema`（支持 `--lang zh-CN|en-US`）动态遍历 `clap::Command` 输出完整 JSON，覆盖所有已实现的一级/二级/三级命令与全局参数；新增单测校验关键子命令均存在于 schema 且描述非空
-- [ ] 同步更新 `README.md`、`README.zh-CN.md`（CLI 能力与 AI 配置/schema 介绍）与 `docs/architecture/system-design.md`（控制面路由与 `app:config-changed` 同步机制）
-- [ ] 如有新增/拆分核心模块且影响仓库约定，核对 `AGENTS.md` 是否需要同步
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev schema --json` 抽检各业务域命令树完整性，确认中英文帮助均无遗漏或错位
-- [ ] 完整运行 `pnpm quality` 全阶段通过（格式化、ESLint、TypeScript、Clippy、前后端测试等零警告零错误）
+- [x] `mm schema`（支持 `--lang zh-CN|en-US`）动态遍历 `clap::Command` 输出完整 JSON，覆盖所有已实现的一级/二级/三级命令与全局参数；新增单测校验关键子命令均存在于 schema 且描述非空
+- [x] 同步更新 `README.md`、`README.zh-CN.md`（CLI 能力与 AI 配置/schema 介绍）与 `docs/architecture/system-design.md`（控制面路由与 `app:config-changed` 同步机制）
+- [x] 如有新增/拆分核心模块且影响仓库约定，核对 `AGENTS.md` 是否需要同步
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev schema --json` 抽检各业务域命令树完整性，确认中英文帮助均无遗漏或错位
+- [x] 完整运行 `pnpm quality` 全阶段通过（格式化、ESLint、TypeScript、Clippy、前后端测试等零警告零错误）

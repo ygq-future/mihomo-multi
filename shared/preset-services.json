@@ -85,12 +85,7 @@
     "name": "Cursor AI",
     "category": "ai",
     "description": "Cursor 代码编辑器云端推理与更新服务",
-    "domains": [
-      "cursor.com",
-      "cursor.sh",
-      "cursorapi.com",
-      "cursor-cdn.com"
-    ],
+    "domains": ["cursor.com", "cursor.sh", "cursorapi.com", "cursor-cdn.com"],
     "matchType": "domain-suffix",
     "iconKey": "code-xml",
     "color": "purple"
@@ -100,11 +95,7 @@
     "name": "Perplexity AI",
     "category": "ai",
     "description": "Perplexity 智能搜索与 API",
-    "domains": [
-      "perplexity.ai",
-      "pplx.ai",
-      "perplexity.com"
-    ],
+    "domains": ["perplexity.ai", "pplx.ai", "perplexity.com"],
     "matchType": "domain-suffix",
     "iconKey": "search-code",
     "color": "cyan"
@@ -114,10 +105,7 @@
     "name": "Groq",
     "category": "ai",
     "description": "LPU 超高速云端推理平台",
-    "domains": [
-      "groq.com",
-      "groq.io"
-    ],
+    "domains": ["groq.com", "groq.io"],
     "matchType": "domain-suffix",
     "iconKey": "zap",
     "color": "orange"
@@ -127,10 +115,7 @@
     "name": "Midjourney",
     "category": "ai",
     "description": "Midjourney 绘图与 Web 平台",
-    "domains": [
-      "midjourney.com",
-      "niji.journey.com"
-    ],
+    "domains": ["midjourney.com", "niji.journey.com"],
     "matchType": "domain-suffix",
     "iconKey": "image",
     "color": "indigo"
@@ -140,11 +125,7 @@
     "name": "Hugging Face",
     "category": "ai",
     "description": "开源 AI 模型与数据集社区",
-    "domains": [
-      "huggingface.co",
-      "hf.co",
-      "hf.space"
-    ],
+    "domains": ["huggingface.co", "hf.co", "hf.space"],
     "matchType": "domain-suffix",
     "iconKey": "smile",
     "color": "yellow"
@@ -231,11 +212,7 @@
     "name": "Instagram",
     "category": "social",
     "description": "Instagram 社交图片与视频服务",
-    "domains": [
-      "instagram.com",
-      "cdninstagram.com",
-      "ig.me"
-    ],
+    "domains": ["instagram.com", "cdninstagram.com", "ig.me"],
     "matchType": "domain-suffix",
     "iconKey": "camera",
     "color": "rose"
@@ -264,11 +241,7 @@
     "name": "Threads",
     "category": "social",
     "description": "Meta 旗下文字分享社区",
-    "domains": [
-      "threads.net",
-      "threads.com",
-      "cdninstagram.com"
-    ],
+    "domains": ["threads.net", "threads.com", "cdninstagram.com"],
     "matchType": "domain-suffix",
     "iconKey": "at-sign",
     "color": "neutral"
@@ -353,10 +326,7 @@
     "name": "Figma",
     "category": "dev",
     "description": "Figma 在线设计与协同工具",
-    "domains": [
-      "figma.com",
-      "figma.net"
-    ],
+    "domains": ["figma.com", "figma.net"],
     "matchType": "domain-suffix",
     "iconKey": "pen-tool",
     "color": "pink"

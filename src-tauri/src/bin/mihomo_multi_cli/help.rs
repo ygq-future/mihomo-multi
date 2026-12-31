@@ -131,6 +131,7 @@ pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
             "init" => Some("输出 Shell 集成脚本，使 `<alias> env [port]` 可直接作用于当前终端"),
             "lang" => Some("查看或切换应用与 CLI 语言（zh-CN / en-US）"),
             "update" => Some("检查应用更新，如有新版本则输出发布说明并下载更新"),
+            "schema" => Some("导出完整 CLI 命令树与参数约束 JSON（由 clap 动态生成）"),
             _ => None,
         }
     };

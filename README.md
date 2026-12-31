@@ -126,7 +126,8 @@ With a single managed Mihomo sidecar (~30 MB RAM), you can visually spin up and 
 
 ### 5. Full-Featured Terminal CLI (`mm`)
 - **Bundled & Script-Ready**: Ships `mihomo-multi-cli` alongside the app (Windows installer automatically registers/cleans up `PATH`, with configurable CLI alias in Settings). Supports `--json` output for scripting, bilingual (`en-US` / `zh-CN`) help synced with the app and tray, and real-time UI state sync on CLI changes.
-- **Complete Command Coverage**: Control everything from the terminal—`start` / `stop` / `status` / `list` / `enable` / `disable`, `sub`, `node` (with fuzzy search & consistent global index), `test`, `sysproxy`, `tun`, `env`, `ip`, `copy`, `init`, `lang`, and `update`.
+- **Full UI-Parity Command Coverage**: Control everything from the terminal—lifecycle & info (`start` / `stop` / `status` / `show` / `core` / `net` / `info` / `restart-admin`), listeners & routing (`list` / `enable` / `disable` / `port` / `res` / `rule`), subscriptions & nodes (`sub` / `node`), diagnostics & speed (`test` / `speed` / `ip` / `quality` / `unlock`), observability (`conn` / `sniff` / `analytics`), settings (`config` / `sysproxy` / `tun` / `env` / `ruleset` / `uwp` / `cli`), and utilities (`copy` / `init` / `lang` / `update`).
+- **AI-Friendly & Offline-Capable Config**: Run `mm schema` (`--lang zh-CN|en-US`) to export the complete self-describing command tree JSON dynamically generated from `clap`. `mm config list|get|set` covers all `AppConfig` fields (including appearance/skin fields), emits `app:config-changed` to update the running UI live, and falls back to validated offline `config.json` read/write when the desktop app is closed.
 - **Shell Integration**: Run `mm init` to generate `pwsh` / `bash` / `zsh` / `cmd` snippets so `mm env [port]` applies proxy variables directly to your current terminal session.
 
 ### 6. Native Multi-Level System Tray Control

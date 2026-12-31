@@ -9,6 +9,7 @@ mod port_handlers;
 mod probe_handlers;
 mod res_handlers;
 mod rule_handlers;
+mod schema;
 mod settings_handlers;
 mod speed_handlers;
 
@@ -56,6 +57,9 @@ fn run(cli: Cli) -> Result<(), String> {
     }
     if let Commands::Stop { no_wait, timeout } = cli.command {
         return run_stop(&cli, lang, &palette, no_wait, timeout);
+    }
+    if let Commands::Schema = cli.command {
+        return schema::handle_schema_command(lang);
     }
     if let Commands::Update { check } = cli.command {
         return run_update(&cli, lang, &palette, check);
@@ -1430,5 +1434,79 @@ mod tests {
                 .to_string()
                 .contains("规则库")
         );
+    }
+
+    #[test]
+    fn builds_complete_bilingual_cli_schema() {
+        for lang in [Lang::En, Lang::Zh] {
+            let s = schema::build_cli_schema(lang);
+            assert_eq!(s.schema_version, 1);
+            assert_eq!(s.language, lang.code());
+            assert!(!s.global_args.is_empty());
+
+            let names: std::collections::HashSet<&str> = s.commands.iter().map(|c| c.name.as_str()).collect();
+            for expected in [
+                "start",
+                "stop",
+                "status",
+                "show",
+                "core",
+                "net",
+                "info",
+                "restart-admin",
+                "list",
+                "enable",
+                "disable",
+                "port",
+                "sub",
+                "node",
+                "res",
+                "rule",
+                "test",
+                "speed",
+                "ip",
+                "quality",
+                "unlock",
+                "conn",
+                "sniff",
+                "analytics",
+                "config",
+                "sysproxy",
+                "tun",
+                "env",
+                "ruleset",
+                "uwp",
+                "cli",
+                "copy",
+                "init",
+                "lang",
+                "update",
+                "schema",
+            ] {
+                assert!(
+                    names.contains(expected),
+                    "missing command '{expected}' in {lang:?} schema"
+                );
+            }
+            for cmd in &s.commands {
+                assert!(!cmd.about.is_empty(), "empty about for '{}' in {lang:?}", cmd.path);
+            }
+            // Verify 3-level nested subcommand is exported
+            let analytics = s.commands.iter().find(|c| c.name == "analytics").expect("analytics");
+            let weights = analytics
+                .subcommands
+                .iter()
+                .find(|c| c.name == "weights")
+                .expect("analytics weights");
+            assert!(weights.subcommands.iter().any(|c| c.name == "set"));
+            if lang == Lang::Zh {
+                let schema_cmd = s.commands.iter().find(|c| c.name == "schema").expect("schema");
+                assert!(
+                    schema_cmd.about.contains("导出"),
+                    "expected zh about, got: {}",
+                    schema_cmd.about
+                );
+            }
+        }
     }
 }

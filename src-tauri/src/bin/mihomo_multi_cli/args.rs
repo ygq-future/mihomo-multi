@@ -308,6 +308,9 @@ pub enum Commands {
         check: bool,
     },
 
+    /// Export the complete CLI command tree schema as JSON (dynamically generated from clap)
+    Schema,
+
     /// Internal NSIS post-install hook (registers CLI alias and user PATH)
     #[command(name = "__nsis-install", hide = true)]
     NsisInstall,
