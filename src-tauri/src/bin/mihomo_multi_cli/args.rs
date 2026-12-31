@@ -166,10 +166,40 @@ pub enum Commands {
         action: Option<TestAction>,
     },
 
-    /// View, enable on a port, or disable system proxy
+    /// View/edit AppConfig fields (including appearance/skin fields; works offline on config.json)
+    #[command(
+        after_help = "Examples:\n  mm config list\n  mm config get theme\n  mm config set theme dark\n  mm config set acrylicEffect true\n  mm config set acrylicBlur 16\n  mm config set timeoutMs 5000"
+    )]
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+
+    /// View or update MRS ruleset databases
+    Ruleset {
+        #[command(subcommand)]
+        action: RulesetAction,
+    },
+
+    /// Manage Windows UWP loopback exemptions (Windows only)
+    Uwp {
+        #[command(subcommand)]
+        action: UwpAction,
+    },
+
+    /// Manage CLI binary installation, alias, and shell integration
+    Cli {
+        #[command(subcommand)]
+        action: CliManageAction,
+    },
+
+    /// View, enable on a port, or disable system proxy; manage bypass list & sync-env
+    #[command(args_conflicts_with_subcommands = true)]
     Sysproxy {
         /// Port number or "off"; omit to show current status
         target: Option<String>,
+        #[command(subcommand)]
+        action: Option<SysproxyAction>,
     },
 
     /// View, enable on a port, or disable TUN mode
@@ -300,6 +330,121 @@ pub enum CoreAction {
 
     /// Restart the Mihomo core and re-sync runtime configuration
     Restart,
+
+    /// Check GitHub releases for a newer Mihomo core version
+    CheckUpdate,
+
+    /// Download, verify, and apply the latest Mihomo core binary
+    Upgrade,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigAction {
+    /// List all configurable AppConfig fields (secrets redacted by default)
+    #[command(visible_alias = "ls")]
+    List {
+        /// Show real value of sensitive fields such as controllerSecret
+        #[arg(long)]
+        reveal_secret: bool,
+    },
+    /// Get a single AppConfig field value
+    Get {
+        /// Config field key (camelCase or snake_case, e.g. theme, acrylicBlur, timeoutMs)
+        key: String,
+        /// Show real value of sensitive fields such as controllerSecret
+        #[arg(long)]
+        reveal_secret: bool,
+    },
+    /// Update a single AppConfig field with validation (emits app:config-changed online)
+    Set {
+        /// Config field key (camelCase or snake_case)
+        key: String,
+        /// New value (use "none" to clear optional fields)
+        value: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SysproxyAction {
+    /// Manage user-defined system proxy bypass entries
+    Bypass {
+        #[command(subcommand)]
+        action: SysproxyBypassAction,
+    },
+    /// Toggle syncing system proxy settings to user environment variables (on/off)
+    SyncEnv {
+        /// Desired state: on or off
+        state: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SysproxyBypassAction {
+    /// List user-defined bypass entries
+    #[command(visible_alias = "ls")]
+    List,
+    /// Show built-in default bypass entries
+    Defaults,
+    /// Add a user-defined bypass entry
+    Add {
+        /// Domain, wildcard, IP, or CIDR
+        item: String,
+    },
+    /// Remove a user-defined bypass entry
+    #[command(visible_alias = "delete")]
+    Rm {
+        /// Entry to remove
+        item: String,
+    },
+    /// Clear all user-defined bypass entries
+    Clear,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum RulesetAction {
+    /// Show MRS ruleset file status and sizes
+    Info,
+    /// Download updated MRS rulesets and reload running core
+    Update,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum UwpAction {
+    /// Show UWP loopback exemption summary stats
+    Status,
+    /// List UWP apps with exemption status
+    #[command(visible_alias = "ls")]
+    List {
+        /// Filter: all, exempted, or unexempted
+        #[arg(long, default_value = "all")]
+        filter: String,
+        /// Filter by display name, package family name, or SID
+        #[arg(long, short = 'q')]
+        query: Option<String>,
+    },
+    /// Refresh and clean up stale UWP loopback exemptions
+    Refresh,
+    /// Exempt all UWP apps and enable auto-exempt
+    ExemptAll,
+    /// Clear all UWP loopback exemptions and disable auto-exempt
+    ClearAll,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CliManageAction {
+    /// Show CLI installation, alias, PATH, and shell integration status
+    Status,
+    /// Update CLI command alias
+    Alias {
+        /// New CLI command alias (e.g. mm)
+        name: String,
+    },
+    /// Install CLI binary and add to user PATH
+    Install,
+    /// Uninstall CLI alias from user PATH
+    Uninstall,
+    /// Install shell integration snippet
+    ShellInstall,
 }
 
 #[derive(Subcommand, Debug)]

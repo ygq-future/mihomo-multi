@@ -542,6 +542,12 @@ pub fn run_ctl_command(
                     }
                 }
             }
+            CoreAction::CheckUpdate => {
+                crate::settings_handlers::handle_core_check_update(client, cli.json, lang, palette)?;
+            }
+            CoreAction::Upgrade => {
+                crate::settings_handlers::handle_core_upgrade(client, cli.json, lang, palette)?;
+            }
         },
         Commands::Net { action } => {
             let data = match action {
@@ -1208,22 +1214,36 @@ pub fn run_ctl_command(
                 crate::speed_handlers::handle_test_cancel(client, cli.json, lang, palette)?;
             }
         },
-        Commands::Sysproxy { target } => {
-            let data = match target {
-                None => client.get("/v1/sysproxy")?,
-                Some(raw) => {
-                    let (enabled, port) = parse_proxy_toggle_target(&raw)?;
-                    client.post(
-                        "/v1/sysproxy",
-                        &json!({ "enabled": enabled, "port": port }),
-                        Duration::from_secs(15),
-                    )?
-                }
-            };
-            if cli.json {
-                print_json(&data);
+        Commands::Config { .. } => unreachable!("handled before CtlClient::discover"),
+        Commands::Ruleset { action } => {
+            crate::settings_handlers::handle_ruleset_command(&action, client, cli.json, lang, palette)?;
+        }
+        Commands::Uwp { action } => {
+            crate::settings_handlers::handle_uwp_command(&action, client, cli.json, lang, palette)?;
+        }
+        Commands::Cli { action } => {
+            crate::settings_handlers::handle_cli_manage_command(&action, client, cli.json, lang, palette)?;
+        }
+        Commands::Sysproxy { target, action } => {
+            if let Some(sub) = action {
+                crate::settings_handlers::handle_sysproxy_subcommand(&sub, client, cli.json, lang, palette)?;
             } else {
-                println!("{} {}", palette.dim("System Proxy:"), palette.mode_status(&data));
+                let data = match target {
+                    None => client.get("/v1/sysproxy")?,
+                    Some(raw) => {
+                        let (enabled, port) = parse_proxy_toggle_target(&raw)?;
+                        client.post(
+                            "/v1/sysproxy",
+                            &json!({ "enabled": enabled, "port": port }),
+                            Duration::from_secs(15),
+                        )?
+                    }
+                };
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    println!("{} {}", palette.dim("System Proxy:"), palette.mode_status(&data));
+                }
             }
         }
         Commands::Tun { target } => {

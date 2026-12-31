@@ -579,6 +579,28 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("POST", "/v1/analytics/weights") => crate::core::ctl_obs::handle_analytics_weights_set(req, state),
         ("POST", "/v1/analytics/weights/reset") => crate::core::ctl_obs::handle_analytics_weights_reset(state),
         ("POST", "/v1/analytics/clear") => crate::core::ctl_obs::handle_analytics_clear(state),
+        ("GET", "/v1/config") => crate::core::ctl_settings::handle_config_list(req, state),
+        ("GET", "/v1/config/get") => crate::core::ctl_settings::handle_config_get(req, state),
+        ("POST", "/v1/config/set") => crate::core::ctl_settings::handle_config_set(req, state).await,
+        ("GET", "/v1/sysproxy/bypass") => crate::core::ctl_settings::handle_bypass_list(state),
+        ("POST", "/v1/sysproxy/bypass/add") => crate::core::ctl_settings::handle_bypass_add(req, state).await,
+        ("POST", "/v1/sysproxy/bypass/rm") => crate::core::ctl_settings::handle_bypass_rm(req, state).await,
+        ("POST", "/v1/sysproxy/bypass/clear") => crate::core::ctl_settings::handle_bypass_clear(state).await,
+        ("POST", "/v1/sysproxy/sync-env") => crate::core::ctl_settings::handle_sync_env(req, state).await,
+        ("GET", "/v1/ruleset/info") => crate::core::ctl_settings::handle_ruleset_info(state),
+        ("POST", "/v1/ruleset/update") => crate::core::ctl_settings::handle_ruleset_update(state).await,
+        ("POST", "/v1/core/check-update") => crate::core::ctl_settings::handle_core_check_update(state).await,
+        ("POST", "/v1/core/upgrade") => crate::core::ctl_settings::handle_core_upgrade(state).await,
+        ("GET", "/v1/uwp/status") => crate::core::ctl_settings::handle_uwp_status(state).await,
+        ("GET", "/v1/uwp/list") => crate::core::ctl_settings::handle_uwp_list(req).await,
+        ("POST", "/v1/uwp/refresh") => crate::core::ctl_settings::handle_uwp_refresh(state).await,
+        ("POST", "/v1/uwp/exempt-all") => crate::core::ctl_settings::handle_uwp_exempt_all(state).await,
+        ("POST", "/v1/uwp/clear-all") => crate::core::ctl_settings::handle_uwp_clear_all(state).await,
+        ("GET", "/v1/cli/status") => crate::core::ctl_settings::handle_cli_status(state),
+        ("POST", "/v1/cli/alias") => crate::core::ctl_settings::handle_cli_alias(req, state),
+        ("POST", "/v1/cli/install") => crate::core::ctl_settings::handle_cli_install(state),
+        ("POST", "/v1/cli/uninstall") => crate::core::ctl_settings::handle_cli_uninstall(state),
+        ("POST", "/v1/cli/shell-install") => crate::core::ctl_settings::handle_cli_shell_install(state),
         ("GET", "/v1/copy") => handle_copy(req, state),
         ("POST", "/v1/lang") => handle_set_lang(req, state),
         ("POST", "/v1/show") => handle_show_window(state),
@@ -2622,6 +2644,93 @@ mod tests {
                 .expect("deserialize idle connections snapshot");
         assert!(idle_snapshot.connections.is_empty());
         assert_eq!(idle_snapshot.download_total, 12);
+
+        handle.shutdown();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn ctl_server_settings_config_bypass_ruleset_and_cli_routes() {
+        let temp_dir = std::env::temp_dir().join(format!("mhm-ctl-settings-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let state = AppState::new(temp_dir.clone());
+        let mut handle = start_ctl_server(state).await.expect("start ctl server");
+        let ctl_port = handle.info.port;
+        let token = handle.info.token.clone();
+
+        let get =
+            |path: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+        let post = |path: &str, body: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+
+        // Config list redacts controllerSecret by default
+        let list = send_raw(ctl_port, &get("/v1/config")).await;
+        assert!(list.starts_with("HTTP/1.1 200 OK"));
+        assert!(list.contains("\"acrylicBlur\"") && list.contains("\"******\""));
+
+        // Skin field update & invalid value rejection
+        let bad = send_raw(
+            ctl_port,
+            &post("/v1/config/set", r#"{"key":"theme","value":"invalid"}"#),
+        )
+        .await;
+        assert!(bad.starts_with("HTTP/1.1 400 Bad Request"));
+        let ok = send_raw(ctl_port, &post("/v1/config/set", r#"{"key":"theme","value":"dark"}"#)).await;
+        assert!(ok.starts_with("HTTP/1.1 200 OK"));
+        assert!(ok.contains("\"dark\""));
+        let protected = send_raw(
+            ctl_port,
+            &post("/v1/config/set", r#"{"key":"uwpAutoExempt","value":"true"}"#),
+        )
+        .await;
+        assert!(protected.starts_with("HTTP/1.1 400 Bad Request"));
+
+        // Bypass add, list, rm, clear
+        let b_add = send_raw(
+            ctl_port,
+            &post("/v1/sysproxy/bypass/add", r#"{"item":"example.internal"}"#),
+        )
+        .await;
+        assert!(b_add.starts_with("HTTP/1.1 200 OK"));
+        assert!(b_add.contains("example.internal"));
+        let b_rm = send_raw(
+            ctl_port,
+            &post("/v1/sysproxy/bypass/rm", r#"{"item":"example.internal"}"#),
+        )
+        .await;
+        assert!(b_rm.starts_with("HTTP/1.1 200 OK"));
+        assert!(
+            send_raw(ctl_port, &post("/v1/sysproxy/bypass/rm", r#"{"item":"missing.local"}"#))
+                .await
+                .starts_with("HTTP/1.1 404 Not Found")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/sysproxy/sync-env", r#"{"enabled":false}"#))
+                .await
+                .starts_with("HTTP/1.1 200 OK")
+        );
+
+        // Ruleset info & CLI status
+        assert!(
+            send_raw(ctl_port, &get("/v1/ruleset/info"))
+                .await
+                .starts_with("HTTP/1.1 200 OK")
+        );
+        assert!(
+            send_raw(ctl_port, &get("/v1/cli/status"))
+                .await
+                .starts_with("HTTP/1.1 200 OK")
+        );
+        // Core check-update without GUI app handle -> 503
+        assert!(
+            send_raw(ctl_port, &post("/v1/core/check-update", "{}"))
+                .await
+                .starts_with("HTTP/1.1 503 Service Unavailable")
+        );
 
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&temp_dir);

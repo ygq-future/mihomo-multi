@@ -1488,6 +1488,279 @@ impl AppState {
         .await
         .map_err(|e| format!("Task join error: {e}"))
     }
+
+    /// Validates, persists, applies side effects, and (when a GUI handle is present) emits
+    /// `app:config-changed` so desktop UI settings (including skin fields) stay aligned in real time.
+    pub async fn save_config_shared(
+        &self,
+        mut config: crate::models::AppConfig,
+        app: Option<&tauri::AppHandle>,
+    ) -> Result<crate::models::AppConfig, String> {
+        use crate::core::port_probe::{PortTransport, is_port_available};
+        use crate::models::{validate_residential_proxies, validate_residential_proxy_removal};
+        use tauri::{Emitter, Manager};
+
+        let old_config = self.config.read().clone();
+
+        config.residential_proxies = config
+            .residential_proxies
+            .into_iter()
+            .map(crate::models::ResidentialProxy::normalized)
+            .collect();
+        validate_residential_proxies(&config.residential_proxies)?;
+
+        config.subscription_user_agent =
+            crate::core::profile_manager::validate_subscription_user_agent(config.subscription_user_agent.as_deref())
+                .map_err(|err| err.to_string())?;
+
+        let mappings = self.port_router.get_port_mappings();
+        validate_residential_proxy_removal(&old_config.residential_proxies, &config.residential_proxies, &mappings)?;
+
+        config.system_proxy_bypass_user =
+            crate::core::sysproxy::normalize_user_bypass_list(&config.system_proxy_bypass_user);
+
+        // The UWP auto-exempt intent is owned by the UWP commands; a generic settings save must
+        // never overwrite it with a stale frontend snapshot.
+        config.uwp_auto_exempt = self.config.read().uwp_auto_exempt;
+
+        if config.tun_enabled && config.system_proxy_enabled {
+            config.system_proxy_enabled = false;
+        }
+
+        // Terminal env proxy binding is owned by the dedicated env proxy transition commands.
+        if old_config.env_proxy_enabled {
+            config.env_proxy_enabled = true;
+            config.env_proxy_port = old_config.env_proxy_port;
+        } else {
+            config.env_proxy_enabled = false;
+        }
+
+        if config.controller_port != old_config.controller_port {
+            let core_status = self.engine.get_status();
+            let is_current_active_core_port =
+                core_status.running && core_status.controller_port == config.controller_port;
+
+            if !is_current_active_core_port {
+                if !is_port_available(config.controller_port, PortTransport::Tcp, false, None) {
+                    return Err(crate::tr!(
+                        format!(
+                            "端口 {} 已被本地其他应用程序占用，无法设为控制器端口，请换用其他端口（如 9090）。",
+                            config.controller_port
+                        ),
+                        format!(
+                            "Port {} is already used by another local application and cannot be set as the controller port. Choose another port (for example 9090).",
+                            config.controller_port
+                        ),
+                    ));
+                }
+
+                if mappings.iter().any(|m| m.port == config.controller_port && m.enabled) {
+                    return Err(crate::tr!(
+                        format!(
+                            "端口 {} 已在「端口映射」中作为代理入站端口使用，请换用其他端口。",
+                            config.controller_port
+                        ),
+                        format!(
+                            "Port {} is already used as a proxy inbound port in Port Mappings. Choose another port.",
+                            config.controller_port
+                        ),
+                    ));
+                }
+            }
+        }
+
+        let sys_proxy_changed = config.system_proxy_enabled != old_config.system_proxy_enabled
+            || config.system_proxy_port != old_config.system_proxy_port
+            || config.system_proxy_bypass_user != old_config.system_proxy_bypass_user;
+        let env_proxy_changed = config.env_proxy_enabled != old_config.env_proxy_enabled
+            || config.env_proxy_port != old_config.env_proxy_port
+            || (config.env_proxy_enabled && config.system_proxy_bypass_user != old_config.system_proxy_bypass_user);
+        if sys_proxy_changed || env_proxy_changed {
+            let cfg_for_proxy = config.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if sys_proxy_changed {
+                    if cfg_for_proxy.system_proxy_enabled {
+                        if let Some(port) = cfg_for_proxy.system_proxy_port {
+                            let _ = crate::core::sysproxy::apply_system_proxy(
+                                port,
+                                &cfg_for_proxy.system_proxy_bypass_user,
+                            );
+                        }
+                    } else {
+                        let _ = crate::core::sysproxy::clear_system_proxy();
+                    }
+                }
+                if env_proxy_changed {
+                    if cfg_for_proxy.env_proxy_enabled {
+                        if let Some(port) = cfg_for_proxy.env_proxy_port {
+                            let _ =
+                                crate::core::sysproxy::apply_env_proxy(port, &cfg_for_proxy.system_proxy_bypass_user);
+                        }
+                    } else {
+                        let _ = crate::core::sysproxy::clear_env_proxy();
+                    }
+                }
+            })
+            .await;
+        }
+
+        let config_changed = *self.config.read() != config;
+        if config_changed {
+            self.persist_config(&config).map_err(|error| error.to_string())?;
+        }
+        if !config.system_proxy_enabled {
+            self.clear_suspended_system_proxy();
+        }
+
+        if (config.auto_launch != old_config.auto_launch
+            || config.silent_start != old_config.silent_start
+            || config.tun_enabled != old_config.tun_enabled)
+            && let Ok(exe_path) = std::env::current_exe()
+        {
+            let cfg_for_autostart = config.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::core::autostart::sync_autostart_state(&cfg_for_autostart, &exe_path)
+            })
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
+            .map_err(|e| {
+                crate::tr!(
+                    format!("同步开机自启状态失败: {e}"),
+                    format!("Failed to sync autostart state: {e}"),
+                )
+            })?;
+        }
+
+        if let Some(app_handle) = app
+            && config.theme != old_config.theme
+            && let Some(window) = app_handle.get_webview_window("main")
+        {
+            crate::tray::apply_window_bg_color(&window, &config.theme);
+        }
+
+        let runtime_settings_changed = config.controller_port != old_config.controller_port
+            || config.controller_secret != old_config.controller_secret
+            || config.log_level != old_config.log_level
+            || config.allow_lan != old_config.allow_lan
+            || config.test_url != old_config.test_url
+            || config.timeout_ms != old_config.timeout_ms
+            || config.fallback_interval != old_config.fallback_interval
+            || config.fallback_lazy != old_config.fallback_lazy
+            || config.system_proxy_bypass_user != old_config.system_proxy_bypass_user
+            || config.tun_enabled != old_config.tun_enabled
+            || config.tun_port != old_config.tun_port
+            || config.global_rules != old_config.global_rules
+            || config.residential_proxies != old_config.residential_proxies;
+        if runtime_settings_changed && let Err(error) = self.sync_runtime_config().await {
+            self.persist_config(&old_config).map_err(|rollback| {
+                crate::tr!(
+                    format!("应用运行时配置失败: {error}；恢复已保存配置失败: {rollback}"),
+                    format!(
+                        "Failed to apply runtime configuration: {error}; failed to restore the saved configuration: {rollback}"
+                    ),
+                )
+            })?;
+            self.sync_runtime_config().await.map_err(|rollback| {
+                crate::tr!(
+                    format!("应用运行时配置失败: {error}；恢复运行时配置失败: {rollback}"),
+                    format!(
+                        "Failed to apply runtime configuration: {error}; failed to restore the runtime configuration: {rollback}"
+                    ),
+                )
+            })?;
+            return Err(crate::tr!(
+                format!("应用运行时配置失败，已恢复原配置: {error}"),
+                format!("Failed to apply runtime configuration; the previous configuration was restored: {error}"),
+            ));
+        }
+
+        if config.system_proxy_bypass_user != old_config.system_proxy_bypass_user && self.engine.get_status().running {
+            let old_rules: std::collections::HashSet<String> = old_config
+                .system_proxy_bypass_user
+                .iter()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .collect();
+            let added_rules: Vec<String> = config
+                .system_proxy_bypass_user
+                .iter()
+                .filter(|s| !old_rules.contains(&s.trim().to_ascii_lowercase()))
+                .cloned()
+                .collect();
+            if !added_rules.is_empty()
+                && let Ok(snapshot) = self.engine.adapter().get_connections().await
+            {
+                for conn in snapshot.connections {
+                    let matches_host =
+                        crate::core::sysproxy::bypass_rule_matches_host_list(&added_rules, &conn.metadata.host);
+                    let matches_sniff = conn
+                        .metadata
+                        .sniff_host
+                        .as_deref()
+                        .is_some_and(|h| crate::core::sysproxy::bypass_rule_matches_host_list(&added_rules, h));
+                    if matches_host || matches_sniff {
+                        let _ = self.engine.adapter().close_connection(&conn.id).await;
+                    }
+                }
+            }
+        }
+
+        if let Some(app_handle) = app {
+            crate::tray::update_tray_menu(app_handle);
+            if config_changed {
+                let _ = app_handle.emit("app:config-changed", ());
+            }
+        }
+        Ok(config)
+    }
+
+    pub fn set_cli_alias_shared(&self, alias: &str) -> Result<crate::models::CliStatus, String> {
+        let valid = crate::core::cli_manager::validate_cli_alias(alias)?;
+        let updated_cfg = {
+            let mut cfg = self.config.write();
+            cfg.cli_alias = valid.clone();
+            cfg.clone()
+        };
+        self.persist_config(&updated_cfg).map_err(|e| e.to_string())?;
+        let status = crate::core::cli_manager::get_cli_status(&valid);
+        if let (Ok(cli_dir), Some(source_bin)) = (
+            crate::core::cli_manager::resolve_cli_dir(),
+            crate::core::cli_manager::resolve_source_binary(),
+        ) && (status.installed || status.in_path)
+        {
+            crate::core::cli_manager::sync_cli_in_dir(&cli_dir, &source_bin, &valid)?;
+        }
+        if crate::core::cli_manager::is_shell_integration_installed() {
+            let _ = crate::core::cli_manager::install_shell_integration(&valid);
+        }
+        Ok(crate::core::cli_manager::get_cli_status(&valid))
+    }
+
+    pub fn install_cli_shared(&self) -> Result<crate::models::CliStatus, String> {
+        let alias = self.config.read().cli_alias.clone();
+        let cli_dir = crate::core::cli_manager::resolve_cli_dir()?;
+        let source_bin = crate::core::cli_manager::resolve_source_binary().ok_or_else(|| {
+            crate::tr!(
+                "未找到内置 CLI 二进制文件 (mihomo-multi-cli)，请重新安装或构建完整包",
+                "Bundled CLI binary (mihomo-multi-cli) was not found"
+            )
+        })?;
+        crate::core::cli_manager::sync_cli_in_dir(&cli_dir, &source_bin, &alias)?;
+        crate::core::cli_manager::register_cli_path(&cli_dir)?;
+        Ok(crate::core::cli_manager::get_cli_status(&alias))
+    }
+
+    pub fn uninstall_cli_shared(&self) -> Result<crate::models::CliStatus, String> {
+        let alias = self.config.read().cli_alias.clone();
+        let cli_dir = crate::core::cli_manager::resolve_cli_dir()?;
+        crate::core::cli_manager::unregister_cli_path(&cli_dir, &alias)?;
+        Ok(crate::core::cli_manager::get_cli_status(&alias))
+    }
+
+    pub fn install_cli_shell_integration_shared(&self) -> Result<crate::models::CliStatus, String> {
+        let alias = self.config.read().cli_alias.clone();
+        crate::core::cli_manager::install_shell_integration(&alias)?;
+        Ok(crate::core::cli_manager::get_cli_status(&alias))
+    }
 }
 
 #[cfg(test)]

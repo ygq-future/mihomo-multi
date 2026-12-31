@@ -153,6 +153,25 @@ pub fn sort_bypass_items(items: &mut [String]) {
     });
 }
 
+/// Cleans, deduplicates (case-insensitive), drops wildcard/builtin tokens, and sorts user bypass items.
+#[must_use]
+pub fn normalize_user_bypass_list(items: &[String]) -> Vec<String> {
+    let mut cleaned = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for raw in items {
+        let item = raw.trim();
+        if item.is_empty() || item == "*" || item.eq_ignore_ascii_case("<local>") {
+            continue;
+        }
+        let lower = item.to_lowercase();
+        if seen.insert(lower) {
+            cleaned.push(item.to_string());
+        }
+    }
+    sort_bypass_items(&mut cleaned);
+    cleaned
+}
+
 /// Applies system proxy to the OS
 pub fn apply_system_proxy(port: u16, user_bypass: &[String]) -> AppResult<()> {
     info!(port = port, "Applying system proxy");

@@ -9,6 +9,7 @@ mod port_handlers;
 mod probe_handlers;
 mod res_handlers;
 mod rule_handlers;
+mod settings_handlers;
 mod speed_handlers;
 
 use args::{Cli, Commands};
@@ -58,6 +59,16 @@ fn run(cli: Cli) -> Result<(), String> {
     }
     if let Commands::Update { check } = cli.command {
         return run_update(&cli, lang, &palette, check);
+    }
+    if let Commands::Config { action } = &cli.command {
+        return settings_handlers::handle_config_command(
+            action,
+            cli.data_dir.as_deref(),
+            cli.json,
+            lang,
+            palette,
+            err_palette,
+        );
     }
 
     let client = CtlClient::discover(cli.data_dir.as_deref(), lang, err_palette)?;
@@ -1348,6 +1359,76 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .contains("权重")
+        );
+    }
+
+    #[test]
+    fn parses_slice_10_settings_commands() {
+        use args::{CliManageAction, ConfigAction, RulesetAction, SysproxyAction, SysproxyBypassAction, UwpAction};
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "config", "set", "theme", "dark"])
+                .expect("config set")
+                .command,
+            Commands::Config {
+                action: ConfigAction::Set { key, value }
+            } if key == "theme" && value == "dark"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sysproxy", "bypass", "defaults"])
+                .expect("sysproxy bypass defaults")
+                .command,
+            Commands::Sysproxy {
+                action: Some(SysproxyAction::Bypass {
+                    action: SysproxyBypassAction::Defaults
+                }),
+                ..
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sysproxy", "17890"]).expect("sysproxy shorthand").command,
+            Commands::Sysproxy {
+                target: Some(t),
+                action: None,
+            } if t == "17890"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "ruleset", "info"])
+                .expect("ruleset info")
+                .command,
+            Commands::Ruleset {
+                action: RulesetAction::Info
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "uwp", "list", "--filter", "exempted"])
+                .expect("uwp list")
+                .command,
+            Commands::Uwp { action: UwpAction::List { filter, .. } } if filter == "exempted"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "cli", "status"])
+                .expect("cli status")
+                .command,
+            Commands::Cli {
+                action: CliManageAction::Status
+            }
+        ));
+        let cmd = localize_command(Cli::command(), Lang::Zh);
+        assert!(
+            cmd.find_subcommand("config")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("皮肤")
+        );
+        assert!(
+            cmd.find_subcommand("ruleset")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("规则库")
         );
     }
 }

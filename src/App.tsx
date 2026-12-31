@@ -66,10 +66,13 @@ export const App: React.FC = () => {
         }
       }
     })
+    scope.listen('app:config-changed', () => {
+      fetchConfig().catch(() => {})
+    })
     return () => {
       scope.dispose()
     }
-  }, [])
+  }, [fetchConfig])
 
   useEffect(() => {
     fetchConfig()

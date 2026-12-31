@@ -267,7 +267,7 @@ Blocked by: Slice 02
 
 ## Slice 10: 全局配置（含皮肤字段）、Bypass、规则库、内核升级、UWP 与 CLI 管理
 
-Status: pending
+Status: done
 Blocked by: Slice 02
 
 ### What to build
@@ -285,13 +285,13 @@ Blocked by: Slice 02
 
 ### Acceptance Criteria
 
-- [ ] `mm config list|get|set` 覆盖 `AppConfig` 全部可直接配置的字段（含皮肤字段 `theme`/`acrylic*`/`background*`）；非法值（端口越界、非法枚举、超时超范围、非法 UA 等）返回清晰错误且不破坏原配置
-- [ ] **UI 运行中对齐**：桌面端运行期间通过 `mm config set` 修改任意配置（包括主题/亚克力/壁纸/透明度），后端广播 `app:config-changed`，前端监听后立即刷新并呈现最新配置
-- [ ] **UI 离线可用**：桌面端未运行时，`mm config list|get|set` 可直接读写目标数据目录（尊重 `--data-dir` / `MIHOMO_MULTI_DATA_DIR`）的 `config.json`，并保护受控字段不被误改
-- [ ] `mm sysproxy bypass` 支持默认列表查看及用户自定义项增删清空（复用现有清洗、去重、排序规则）
-- [ ] `mm ruleset info|update`、`mm core check-update|upgrade`、`mm uwp ...`、`mm cli ...` 均支持 `--json` 与中英 `--help`
-- [ ] 单元测试（含离线 `config.json` 读写与受控字段保护测试）+ 前端事件监听单测/类型检查通过
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑验证只读查询与安全往返修改（如 `config get timeoutMs` → `set` → 恢复原值、皮肤字段读取与恢复、`sysproxy bypass defaults`、`ruleset info`、`uwp status`、`cli status`），以及设置 `MIHOMO_MULTI_DATA_DIR` 临时目录验证离线 `mm-dev config` 读写
+- [x] `mm config list|get|set` 覆盖 `AppConfig` 全部可直接配置的字段（含皮肤字段 `theme`/`acrylic*`/`background*`）；非法值（端口越界、非法枚举、超时超范围、非法 UA 等）返回清晰错误且不破坏原配置
+- [x] **UI 运行中对齐**：桌面端运行期间通过 `mm config set` 修改任意配置（包括主题/亚克力/壁纸/透明度），后端广播 `app:config-changed`，前端监听后立即刷新并呈现最新配置
+- [x] **UI 离线可用**：桌面端未运行时，`mm config list|get|set` 可直接读写目标数据目录（尊重 `--data-dir` / `MIHOMO_MULTI_DATA_DIR`）的 `config.json`，并保护受控字段不被误改
+- [x] `mm sysproxy bypass` 支持默认列表查看及用户自定义项增删清空（复用现有清洗、去重、排序规则）
+- [x] `mm ruleset info|update`、`mm core check-update|upgrade`、`mm uwp ...`、`mm cli ...` 均支持 `--json` 与中英 `--help`
+- [x] 单元测试（含离线 `config.json` 读写与受控字段保护测试）+ 前端事件监听单测/类型检查通过
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑验证只读查询与安全往返修改（如 `config get timeoutMs` → `set` → 恢复原值、皮肤字段读取与恢复、`sysproxy bypass defaults`、`ruleset info`、`uwp status`、`cli status`），以及设置 `MIHOMO_MULTI_DATA_DIR` 临时目录验证离线 `mm-dev config` 读写
 
 ---
 
