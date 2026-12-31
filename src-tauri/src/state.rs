@@ -1399,6 +1399,45 @@ impl AppState {
     ) -> Vec<AutoUpdateEventPayload> {
         AutoUpdater::check_and_update_eligible_profiles(app_handle, self).await
     }
+
+    pub async fn update_residential_proxies(
+        &self,
+        new_proxies: Vec<crate::models::ResidentialProxy>,
+    ) -> Result<Vec<crate::models::ResidentialProxy>, String> {
+        let old_config = self.config.read().clone();
+        let normalized: Vec<crate::models::ResidentialProxy> = new_proxies
+            .into_iter()
+            .map(crate::models::ResidentialProxy::normalized)
+            .collect();
+        crate::models::validate_residential_proxies(&normalized)?;
+        let mappings = self.port_router.get_port_mappings();
+        crate::models::validate_residential_proxy_removal(&old_config.residential_proxies, &normalized, &mappings)?;
+
+        let mut next_config = old_config.clone();
+        next_config.residential_proxies = normalized.clone();
+        if next_config != old_config {
+            self.persist_config(&next_config).map_err(|err| err.to_string())?;
+            if let Err(error) = self.sync_runtime_config().await {
+                self.persist_config(&old_config).map_err(|rollback| {
+                    crate::tr!(
+                        format!("应用运行时配置失败: {error}；恢复已保存配置失败: {rollback}"),
+                        format!("Failed to apply runtime configuration: {error}; failed to restore saved configuration: {rollback}")
+                    )
+                })?;
+                self.sync_runtime_config().await.map_err(|rollback| {
+                    crate::tr!(
+                        format!("应用运行时配置失败: {error}；恢复运行时配置失败: {rollback}"),
+                        format!("Failed to apply runtime configuration: {error}; failed to restore runtime configuration: {rollback}")
+                    )
+                })?;
+                return Err(crate::tr!(
+                    format!("应用运行时配置失败，已恢复原配置: {error}"),
+                    format!("Failed to apply runtime configuration; the previous configuration was restored: {error}")
+                ));
+            }
+        }
+        Ok(normalized)
+    }
 }
 
 #[cfg(test)]

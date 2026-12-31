@@ -31,6 +31,12 @@ struct PortAddRequest {
     auto_heal: bool,
     #[serde(default)]
     manual_fallback: bool,
+    #[serde(default)]
+    residential: Option<String>,
+    #[serde(default)]
+    chain_exit_sub: Option<String>,
+    #[serde(default)]
+    chain_exit_node: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +69,14 @@ struct PortEditRequest {
     auto_heal: Option<bool>,
     #[serde(default)]
     manual_fallback: Option<bool>,
+    #[serde(default)]
+    residential: Option<String>,
+    #[serde(default)]
+    chain_exit_sub: Option<String>,
+    #[serde(default)]
+    chain_exit_node: Option<String>,
+    #[serde(default)]
+    clear_chain_exit: bool,
 }
 
 #[derive(Deserialize)]
@@ -141,7 +155,7 @@ fn find_mapping_by_port(state: &AppState, port: u16) -> Result<PortMapping, Http
         })
 }
 
-fn resolve_profile_and_node(
+pub(crate) fn resolve_profile_and_node(
     state: &AppState,
     profiles: &[ProfileItem],
     sub_target: &str,
@@ -164,6 +178,119 @@ fn resolve_profile_and_node(
             format!("node '{trimmed_node}' not found in subscription '{}'", profile.name)
         ),
     ))
+}
+
+fn is_clear_sentinel(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none")
+}
+
+struct ChainExitUpdate<'a> {
+    is_direct: bool,
+    residential: Option<&'a str>,
+    chain_exit_sub: Option<&'a str>,
+    chain_exit_node: Option<&'a str>,
+    clear_chain_exit: bool,
+    explicit_bypass_cn: Option<bool>,
+}
+
+fn apply_chain_exit_fields(
+    state: &AppState,
+    profiles: &[ProfileItem],
+    mapping: &mut PortMapping,
+    update: ChainExitUpdate<'_>,
+) -> Result<(), HttpResponse> {
+    let res_arg = update.residential.map(str::trim);
+    let res_is_clear = res_arg.is_some_and(is_clear_sentinel);
+    let res_id_input = res_arg.filter(|s| !is_clear_sentinel(s));
+    let exit_node_input = update.chain_exit_node.map(str::trim).filter(|s| !s.is_empty());
+    let exit_sub_input = update.chain_exit_sub.map(str::trim).filter(|s| !s.is_empty());
+    let is_direct = update.is_direct;
+    let clear_chain_exit = update.clear_chain_exit;
+    let explicit_bypass_cn = update.explicit_bypass_cn;
+
+    if res_id_input.is_some() && (exit_node_input.is_some() || exit_sub_input.is_some()) {
+        return Err(HttpResponse::err(
+            400,
+            "Bad Request",
+            crate::tr!(
+                "住宅代理出口（--residential）与节点链式出口（--chain-exit-node）不能同时配置",
+                "cannot combine residential proxy exit (--residential) with node chain exit (--chain-exit-node)"
+            ),
+        ));
+    }
+
+    if is_direct && (res_id_input.is_some() || exit_node_input.is_some() || exit_sub_input.is_some()) {
+        return Err(HttpResponse::err(
+            400,
+            "Bad Request",
+            crate::tr!(
+                "直连监听不能配置链式出口",
+                "The direct listener cannot be configured with a chain exit"
+            ),
+        ));
+    }
+
+    if clear_chain_exit {
+        mapping.residential_proxy_id = None;
+        mapping.chain_exit_profile_id = None;
+        mapping.chain_exit_node_name = None;
+        if explicit_bypass_cn.is_none() {
+            mapping.bypass_cn = true;
+        }
+        return Ok(());
+    }
+
+    if res_is_clear {
+        mapping.residential_proxy_id = None;
+        if explicit_bypass_cn.is_none() && mapping.chain_exit_node_name.is_none() {
+            mapping.bypass_cn = true;
+        }
+    } else if let Some(target) = res_id_input {
+        let proxies = state.config.read().residential_proxies.clone();
+        let res = crate::core::ctl_res::resolve_residential_or_404(&proxies, target)?;
+        mapping.residential_proxy_id = Some(res.id.clone());
+        mapping.chain_exit_profile_id = None;
+        mapping.chain_exit_node_name = None;
+        mapping.bypass_cn = false;
+        return Ok(());
+    }
+
+    if exit_sub_input.is_some() || exit_node_input.is_some() {
+        let node_target = match exit_node_input.or(mapping.chain_exit_node_name.as_deref()) {
+            Some(n) if !n.trim().is_empty() => n,
+            _ => {
+                return Err(HttpResponse::err(
+                    400,
+                    "Bad Request",
+                    crate::tr!(
+                        "配置链式出口订阅时需同时指定出口节点 --chain-exit-node",
+                        "chainExitNode is required when setting chainExitSub"
+                    ),
+                ));
+            }
+        };
+        let sub_target = exit_sub_input
+            .or(mapping.chain_exit_profile_id.as_deref())
+            .unwrap_or(&mapping.profile_id);
+        let (exit_pid, resolved_exit) = resolve_profile_and_node(state, profiles, sub_target, node_target)?;
+        if exit_pid == mapping.profile_id && resolved_exit == mapping.node_name {
+            return Err(HttpResponse::err(
+                400,
+                "Bad Request",
+                crate::tr!(
+                    "链式出口节点与上游入口节点不能相同",
+                    "chain exit node cannot be identical to upstream node"
+                ),
+            ));
+        }
+        mapping.residential_proxy_id = None;
+        mapping.chain_exit_profile_id = Some(exit_pid);
+        mapping.chain_exit_node_name = Some(resolved_exit);
+        mapping.bypass_cn = false;
+    }
+
+    Ok(())
 }
 
 fn validate_primary_fallback_distinct(
@@ -296,7 +423,7 @@ pub(crate) async fn handle_add_port(req: &HttpRequest, state: &AppState) -> Http
         return resp;
     }
 
-    let mapping = PortMapping {
+    let mut mapping = PortMapping {
         id: String::new(),
         port: body.port,
         protocol,
@@ -311,6 +438,22 @@ pub(crate) async fn handle_add_port(req: &HttpRequest, state: &AppState) -> Http
         auto_heal: body.auto_heal,
         ..PortMapping::default()
     };
+
+    if let Err(resp) = apply_chain_exit_fields(
+        state,
+        &profiles,
+        &mut mapping,
+        ChainExitUpdate {
+            is_direct: false,
+            residential: body.residential.as_deref(),
+            chain_exit_sub: body.chain_exit_sub.as_deref(),
+            chain_exit_node: body.chain_exit_node.as_deref(),
+            clear_chain_exit: false,
+            explicit_bypass_cn: Some(body.bypass_cn),
+        },
+    ) {
+        return resp;
+    }
 
     match state.save_port_mapping(mapping).await {
         Ok(saved) => {
@@ -408,6 +551,41 @@ pub(crate) async fn handle_edit_port(req: &HttpRequest, state: &AppState) -> Htt
         };
         mapping.fallback_profile_id = Some(fb_pid);
         mapping.fallback_node_name = Some(resolved_fb_node);
+    }
+
+    if body.residential.is_some()
+        || body.chain_exit_sub.is_some()
+        || body.chain_exit_node.is_some()
+        || body.clear_chain_exit
+    {
+        let profiles = state.profile_manager.get_profiles();
+        if let Err(resp) = apply_chain_exit_fields(
+            state,
+            &profiles,
+            &mut mapping,
+            ChainExitUpdate {
+                is_direct,
+                residential: body.residential.as_deref(),
+                chain_exit_sub: body.chain_exit_sub.as_deref(),
+                chain_exit_node: body.chain_exit_node.as_deref(),
+                clear_chain_exit: body.clear_chain_exit,
+                explicit_bypass_cn: body.bypass_cn,
+            },
+        ) {
+            return resp;
+        }
+    } else if !is_direct
+        && mapping.chain_exit_profile_id.as_deref() == Some(mapping.profile_id.as_str())
+        && mapping.chain_exit_node_name.as_deref() == Some(mapping.node_name.as_str())
+    {
+        return HttpResponse::err(
+            400,
+            "Bad Request",
+            crate::tr!(
+                "链式出口节点与上游入口节点不能相同",
+                "chain exit node cannot be identical to upstream node"
+            ),
+        );
     }
 
     if !is_direct

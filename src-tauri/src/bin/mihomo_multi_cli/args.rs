@@ -84,6 +84,15 @@ pub enum Commands {
     #[command(after_help = "Examples:\n  mm restart-admin\n  mm restart-admin --json")]
     RestartAdmin,
 
+    /// Manage residential proxy exits and test chain egress
+    #[command(
+        after_help = "Examples:\n  mm res list\n  mm res show US-Home\n  mm res add --name US-Home --protocol socks5 --server proxy.example.com --port 1080 --username user --password pass\n  mm res test --res US-Home --sub Work --node HK-01\n  mm res test --upstream-sub Work --upstream-node HK-01 --exit-node JP-01"
+    )]
+    Res {
+        #[command(subcommand)]
+        action: ResAction,
+    },
+
     /// Manage port listeners (CRUD, failover, auto-heal, swap, drift, history)
     #[command(
         after_help = "Examples:\n  mm port list\n  mm port show 17890\n  mm port next\n  mm port add 17899 --sub MySub --node HK-01 --desc \"Profile A\"\n  mm port auto-heal 17890 on\n  mm port drift"
@@ -284,6 +293,15 @@ pub enum PortAction {
         /// Lock traffic to fallback node manually
         #[arg(long)]
         manual_fallback: bool,
+        /// Chain exit residential proxy ID or name (use "none" for no chain)
+        #[arg(long, conflicts_with_all = ["chain_exit_sub", "chain_exit_node"])]
+        residential: Option<String>,
+        /// Chain exit node subscription name or ID (defaults to --sub)
+        #[arg(long, conflicts_with = "residential")]
+        chain_exit_sub: Option<String>,
+        /// Chain exit proxy node name (dual-hop node chain)
+        #[arg(long, conflicts_with = "residential")]
+        chain_exit_node: Option<String>,
     },
 
     /// Edit an existing port listener (supports editing fixed-direct port/protocol/desc)
@@ -335,6 +353,18 @@ pub enum PortAction {
         /// Set manual fallback lock (true/false)
         #[arg(long)]
         manual_fallback: Option<bool>,
+        /// Chain exit residential proxy ID or name (use "none" to clear)
+        #[arg(long, conflicts_with_all = ["chain_exit_sub", "chain_exit_node", "clear_chain_exit"])]
+        residential: Option<String>,
+        /// Chain exit node subscription name or ID
+        #[arg(long, conflicts_with_all = ["residential", "clear_chain_exit"])]
+        chain_exit_sub: Option<String>,
+        /// Chain exit proxy node name (dual-hop node chain)
+        #[arg(long, conflicts_with_all = ["residential", "clear_chain_exit"])]
+        chain_exit_node: Option<String>,
+        /// Remove any configured residential or node chain exit
+        #[arg(long, conflicts_with_all = ["residential", "chain_exit_sub", "chain_exit_node"])]
+        clear_chain_exit: bool,
     },
 
     /// Delete a port listener (cannot delete fixed-direct listener)
@@ -414,6 +444,106 @@ pub enum PortAction {
         port: u16,
         /// Optional action: "clear" to remove recorded process history
         action: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ResAction {
+    /// List all saved residential proxy exits (passwords redacted)
+    #[command(visible_alias = "ls")]
+    List,
+
+    /// Show details for a single residential proxy exit (password redacted)
+    Show {
+        /// Residential proxy ID, prefix (>=6 chars), or name
+        target: String,
+    },
+
+    /// Add a new residential proxy exit
+    Add {
+        /// Optional custom ID (UUID generated when omitted)
+        #[arg(long)]
+        id: Option<String>,
+        /// Display name
+        #[arg(long)]
+        name: String,
+        /// Protocol: http or socks5
+        #[arg(long)]
+        protocol: String,
+        /// Hostname or IP (without scheme or port)
+        #[arg(long)]
+        server: String,
+        /// Port number (1-65535)
+        #[arg(long)]
+        port: u16,
+        /// Optional auth username (must be paired with --password)
+        #[arg(long)]
+        username: Option<String>,
+        /// Optional auth password (must be paired with --username)
+        #[arg(long)]
+        password: Option<String>,
+    },
+
+    /// Edit an existing residential proxy exit (omitting --password keeps existing password)
+    Edit {
+        /// Residential proxy ID, prefix (>=6 chars), or name
+        target: String,
+        /// New display name
+        #[arg(long)]
+        name: Option<String>,
+        /// New protocol: http or socks5
+        #[arg(long)]
+        protocol: Option<String>,
+        /// New hostname or IP
+        #[arg(long)]
+        server: Option<String>,
+        /// New port number (1-65535)
+        #[arg(long)]
+        port: Option<u16>,
+        /// New auth username
+        #[arg(long, conflicts_with = "clear_auth")]
+        username: Option<String>,
+        /// New auth password
+        #[arg(long, conflicts_with = "clear_auth")]
+        password: Option<String>,
+        /// Clear both username and password
+        #[arg(long, conflicts_with_all = ["username", "password"])]
+        clear_auth: bool,
+    },
+
+    /// Delete a residential proxy exit (rejected if referenced by any port)
+    #[command(visible_alias = "delete")]
+    Rm {
+        /// Residential proxy ID, prefix (>=6 chars), or name
+        target: String,
+    },
+
+    /// Test a residential chain (--res + --sub + --node) or dual-hop node chain (--upstream-sub + --upstream-node + --exit-node)
+    #[command(
+        after_help = "Examples:\n  mm res test --res US-Home --sub Work --node HK-01\n  mm res test --upstream-sub Work --upstream-node HK-01 --exit-node JP-01"
+    )]
+    Test {
+        /// Residential proxy ID or name (residential chain mode)
+        #[arg(long)]
+        res: Option<String>,
+        /// Upstream subscription name or ID (residential chain mode)
+        #[arg(long)]
+        sub: Option<String>,
+        /// Upstream node name (residential chain mode)
+        #[arg(long)]
+        node: Option<String>,
+        /// Upstream subscription name or ID (dual-hop node chain mode)
+        #[arg(long)]
+        upstream_sub: Option<String>,
+        /// Upstream entry node name (dual-hop node chain mode)
+        #[arg(long)]
+        upstream_node: Option<String>,
+        /// Exit subscription name or ID (defaults to --upstream-sub)
+        #[arg(long)]
+        exit_sub: Option<String>,
+        /// Exit node name (dual-hop node chain mode)
+        #[arg(long)]
+        exit_node: Option<String>,
     },
 }
 

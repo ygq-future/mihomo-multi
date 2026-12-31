@@ -542,6 +542,12 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("POST", "/v1/subs/update") => handle_update_subs(req, state).await,
         ("GET", "/v1/subs/auto-update/status") => HttpResponse::ok(&state.get_auto_updater_status()),
         ("POST", "/v1/subs/auto-update/check") => handle_auto_update_check(state).await,
+        ("GET", "/v1/res") => crate::core::ctl_res::handle_list_res(state),
+        ("GET", "/v1/res/show") => crate::core::ctl_res::handle_show_res(req, state),
+        ("POST", "/v1/res/add") => crate::core::ctl_res::handle_add_res(req, state).await,
+        ("POST", "/v1/res/edit") => crate::core::ctl_res::handle_edit_res(req, state).await,
+        ("POST", "/v1/res/rm") => crate::core::ctl_res::handle_remove_res(req, state).await,
+        ("POST", "/v1/res/test") => crate::core::ctl_res::handle_test_res(req, state).await,
         ("GET", "/v1/nodes") => handle_list_nodes(req, state),
         ("POST", "/v1/test/node") => handle_test_node(req, state).await,
         ("POST", "/v1/test/sub") => handle_test_sub(req, state).await,
@@ -2103,6 +2109,167 @@ mod tests {
         let show_404 = send_raw(ctl_port, &get(&format!("/v1/ports/show?port={test_port}"))).await;
         assert!(show_404.starts_with("HTTP/1.1 404 Not Found"));
 
+        handle.shutdown();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn ctl_server_res_crud_redaction_and_chain_constraints() {
+        let temp_dir = std::env::temp_dir().join(format!("mhm-ctl-res-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let yaml_path = temp_dir.join("nodes.yaml");
+        std::fs::write(
+            &yaml_path,
+            "proxies:\n  - name: U1\n    type: ss\n    server: 127.0.0.1\n    port: 8390\n    cipher: aes-128-gcm\n    password: demo\n  - name: E1\n    type: ss\n    server: 127.0.0.1\n    port: 8391\n    cipher: aes-128-gcm\n    password: demo\n",
+        )
+        .expect("write nodes yaml");
+
+        let state = AppState::new(temp_dir.clone());
+        let mut handle = start_ctl_server(state).await.expect("start ctl server");
+        let ctl_port = handle.info.port;
+        let token = handle.info.token.clone();
+
+        let post = |path: &str, body: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        let get =
+            |path: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+
+        // Credential pairing check
+        let bad_auth = serde_json::json!({
+            "name": "BadAuth",
+            "protocol": "socks5",
+            "server": "127.0.0.1",
+            "port": 1080,
+            "username": "alice"
+        })
+        .to_string();
+        assert!(
+            send_raw(ctl_port, &post("/v1/res/add", &bad_auth))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+
+        // Add residential exit with secret password and verify redaction on add/list/show/edit
+        let secret = "s3cr3t-pass-xyz";
+        let add_res = serde_json::json!({
+            "name": "US-Home",
+            "protocol": "socks5",
+            "server": "proxy.example.com",
+            "port": 1080,
+            "username": "alice",
+            "password": secret
+        })
+        .to_string();
+        let added = send_raw(ctl_port, &post("/v1/res/add", &add_res)).await;
+        assert!(added.starts_with("HTTP/1.1 200 OK"), "added: {added}");
+        assert!(!added.contains(secret));
+        assert!(added.contains("\"hasPassword\":true"));
+
+        let list = send_raw(ctl_port, &get("/v1/res")).await;
+        assert!(list.starts_with("HTTP/1.1 200 OK"));
+        assert!(!list.contains(secret));
+
+        let show = send_raw(ctl_port, &get("/v1/res/show?target=US-Home")).await;
+        assert!(show.starts_with("HTTP/1.1 200 OK"));
+        assert!(!show.contains(secret));
+
+        // Edit without --password keeps existing password
+        let edit = send_raw(
+            ctl_port,
+            &post("/v1/res/edit", r#"{"target":"US-Home","name":"US-Home-2"}"#),
+        )
+        .await;
+        assert!(edit.starts_with("HTTP/1.1 200 OK"));
+        assert!(!edit.contains(secret));
+        assert!(edit.contains("\"hasPassword\":true"));
+        assert!(edit.contains("\"US-Home-2\""));
+
+        // Add local sub and test residential binding + removal guard
+        let add_sub = serde_json::json!({
+            "name": "ResTestSub",
+            "filePath": yaml_path.to_string_lossy().to_string(),
+        })
+        .to_string();
+        assert!(
+            send_raw(ctl_port, &post("/v1/subs/add-local", &add_sub))
+                .await
+                .starts_with("HTTP/1.1 200 OK")
+        );
+
+        let next_resp = send_raw(ctl_port, &get("/v1/ports/next?from=19600")).await;
+        let next_body = next_resp.split_once("\r\n\r\n").expect("http split").1;
+        let next_json: serde_json::Value = serde_json::from_str(next_body).expect("parse next");
+        let test_port = next_json["data"]["port"].as_u64().expect("next port") as u16;
+
+        // Same upstream and exit rejected
+        let same_chain = serde_json::json!({
+            "port": test_port,
+            "sub": "ResTestSub",
+            "node": "U1",
+            "chainExitNode": "U1",
+            "enabled": false,
+        })
+        .to_string();
+        assert!(
+            send_raw(ctl_port, &post("/v1/ports/add", &same_chain))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+
+        // Combining residential and node exit rejected
+        let both_chain = serde_json::json!({
+            "port": test_port,
+            "sub": "ResTestSub",
+            "node": "U1",
+            "residential": "US-Home-2",
+            "chainExitNode": "E1",
+            "enabled": false,
+        })
+        .to_string();
+        assert!(
+            send_raw(ctl_port, &post("/v1/ports/add", &both_chain))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+
+        // Valid residential chain disables bypassCn
+        let bind_port = serde_json::json!({
+            "port": test_port,
+            "sub": "ResTestSub",
+            "node": "U1",
+            "residential": "US-Home-2",
+            "enabled": false,
+        })
+        .to_string();
+        let bound = send_raw(ctl_port, &post("/v1/ports/add", &bind_port)).await;
+        assert!(bound.starts_with("HTTP/1.1 200 OK"), "bound: {bound}");
+        assert!(bound.contains("\"bypassCn\":false"));
+
+        // Deleting referenced residential exit must fail with port number
+        let rm_blocked = send_raw(ctl_port, &post("/v1/res/rm", r#"{"target":"US-Home-2"}"#)).await;
+        assert!(rm_blocked.starts_with("HTTP/1.1 400 Bad Request"));
+        assert!(rm_blocked.contains(&test_port.to_string()));
+
+        // Switch port to node chain exit, then residential removal succeeds
+        let switch_node = serde_json::json!({
+            "port": test_port,
+            "residential": "none",
+            "chainExitNode": "E1",
+        })
+        .to_string();
+        let switched = send_raw(ctl_port, &post("/v1/ports/edit", &switch_node)).await;
+        assert!(switched.starts_with("HTTP/1.1 200 OK"), "switched: {switched}");
+        assert!(switched.contains("\"chainExitNodeName\":\"E1\""));
+        assert!(switched.contains("\"bypassCn\":false"));
+
+        let rm_ok = send_raw(ctl_port, &post("/v1/res/rm", r#"{"target":"US-Home-2"}"#)).await;
+        assert!(rm_ok.starts_with("HTTP/1.1 200 OK"));
+
+        let _ = send_raw(ctl_port, &post("/v1/ports/rm", &format!(r#"{{"port":{test_port}}}"#))).await;
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

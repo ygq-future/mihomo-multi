@@ -264,6 +264,9 @@ pub fn handle_port_command(
             no_bypass_cn,
             auto_heal,
             manual_fallback,
+            residential,
+            chain_exit_sub,
+            chain_exit_node,
         } => {
             let data = client.post(
                 "/v1/ports/add",
@@ -279,6 +282,9 @@ pub fn handle_port_command(
                     "bypassCn": !no_bypass_cn,
                     "autoHeal": auto_heal,
                     "manualFallback": manual_fallback,
+                    "residential": residential,
+                    "chainExitSub": chain_exit_sub,
+                    "chainExitNode": chain_exit_node,
                 }),
                 Duration::from_secs(30),
             )?;
@@ -310,6 +316,10 @@ pub fn handle_port_command(
             bypass_cn,
             auto_heal,
             manual_fallback,
+            residential,
+            chain_exit_sub,
+            chain_exit_node,
+            clear_chain_exit,
         } => {
             let enabled = if enable {
                 Some(true)
@@ -335,6 +345,10 @@ pub fn handle_port_command(
                     "bypassCn": bypass_cn,
                     "autoHeal": auto_heal,
                     "manualFallback": manual_fallback,
+                    "residential": residential,
+                    "chainExitSub": chain_exit_sub,
+                    "chainExitNode": chain_exit_node,
+                    "clearChainExit": clear_chain_exit,
                 }),
                 Duration::from_secs(30),
             )?;

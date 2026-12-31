@@ -146,7 +146,7 @@ Blocked by: Slice 01
 
 ## Slice 05: 住宅代理与链式出口（`res` + 端口链式参数）
 
-Status: pending
+Status: done
 Blocked by: Slice 04
 
 ### What to build
@@ -157,14 +157,14 @@ Blocked by: Slice 04
 
 ### Acceptance Criteria
 
-- [ ] `mm res list|show` 与所有报错、日志输出**严格脱敏密码**（不得明文打印 `password`；`--json` 默认脱敏或提供明确提示，编辑时省略 `--password` 保留原密码）
-- [ ] 新增/编辑住宅代理时复用现有协议（`http`/`socks5`）、地址、端口、凭据配对校验
-- [ ] 删除仍被任何端口引用的住宅代理时必须拒绝并返回引用的端口号
-- [ ] `mm res test` 支持两类链路探测：住宅代理链（`--res` + `--sub` + `--node`）与双跳节点链（`--upstream-sub`/`--upstream-node` + `--exit-sub`/`--exit-node`）
-- [ ] `mm port add/edit` 配置链式出口时遵循现有约束（如链式端口禁用 `bypassCn` / `autoHeal`，并校验出口与入口不可相同）
-- [ ] 全部子命令具备完整中英 `--help` 与 `--json` 输出
-- [ ] 单元测试 + `ctl_server` 路由测试通过
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑「`res add` → `res list/show`（确认脱敏）→ `res edit` → `port add --residential` → 验证 `res rm` 被引用拒绝 → `port rm` → `res rm`」闭环并清理测试数据
+- [x] `mm res list|show` 与所有报错、日志输出**严格脱敏密码**（不得明文打印 `password`；`--json` 默认脱敏或提供明确提示，编辑时省略 `--password` 保留原密码）
+- [x] 新增/编辑住宅代理时复用现有协议（`http`/`socks5`）、地址、端口、凭据配对校验
+- [x] 删除仍被任何端口引用的住宅代理时必须拒绝并返回引用的端口号
+- [x] `mm res test` 支持两类链路探测：住宅代理链（`--res` + `--sub` + `--node`）与双跳节点链（`--upstream-sub`/`--upstream-node` + `--exit-sub`/`--exit-node`）
+- [x] `mm port add/edit` 配置链式出口时遵循现有约束（如链式端口禁用 `bypassCn` / `autoHeal`，并校验出口与入口不可相同）
+- [x] 全部子命令具备完整中英 `--help` 与 `--json` 输出
+- [x] 单元测试 + `ctl_server` 路由测试通过
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑「`res add` → `res list/show`（确认脱敏）→ `res edit` → `port add --residential` → 验证 `res rm` 被引用拒绝 → `port rm` → `res rm`」闭环并清理测试数据
 
 ---
 

@@ -5,6 +5,7 @@ mod handlers;
 mod help;
 mod lifecycle;
 mod port_handlers;
+mod res_handlers;
 
 use args::{Cli, Commands};
 use clap::{CommandFactory, FromArgMatches};
@@ -1001,6 +1002,126 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .contains("批量")
+        );
+    }
+
+    #[test]
+    fn parses_slice_05_res_and_chain_exit_commands() {
+        use args::{PortAction, ResAction};
+        assert!(matches!(
+            Cli::try_parse_from([
+                "mm",
+                "res",
+                "add",
+                "--name",
+                "US",
+                "--protocol",
+                "socks5",
+                "--server",
+                "1.2.3.4",
+                "--port",
+                "1080",
+                "--username",
+                "u",
+                "--password",
+                "p"
+            ])
+            .expect("res add")
+            .command,
+            Commands::Res {
+                action: ResAction::Add { port: 1080, .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "mm",
+                "res",
+                "test",
+                "--upstream-sub",
+                "Work",
+                "--upstream-node",
+                "HK",
+                "--exit-node",
+                "JP"
+            ])
+            .expect("res test node chain")
+            .command,
+            Commands::Res {
+                action: ResAction::Test {
+                    res: None,
+                    exit_node: Some(_),
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "mm",
+                "port",
+                "add",
+                "17901",
+                "--sub",
+                "Work",
+                "--node",
+                "HK",
+                "--residential",
+                "US"
+            ])
+            .expect("port add residential")
+            .command,
+            Commands::Port {
+                action: PortAction::Add {
+                    residential: Some(_),
+                    ..
+                }
+            }
+        ));
+        assert!(
+            Cli::try_parse_from([
+                "mm",
+                "port",
+                "add",
+                "17901",
+                "--sub",
+                "Work",
+                "--node",
+                "HK",
+                "--residential",
+                "US",
+                "--chain-exit-node",
+                "JP"
+            ])
+            .is_err()
+        );
+
+        let plain = Palette::with_enabled(false);
+        let item = json!({
+            "id": "12345678-abcd",
+            "name": "US-Home",
+            "protocol": "socks5",
+            "server": "proxy.example.com",
+            "port": 1080,
+            "username": "alice",
+            "hasPassword": true,
+            "password": "******",
+            "usedByPorts": [17901]
+        });
+        let detail = res_handlers::render_res_detail_lines(&item, Lang::Zh, plain).join("\n");
+        assert!(detail.contains("US-Home"));
+        assert!(detail.contains("alice:******"));
+        assert!(detail.contains("17901"));
+        assert!(detail.contains("已脱敏"));
+
+        let cmd = localize_command(Cli::command(), Lang::Zh);
+        let res_cmd = cmd.find_subcommand("res").expect("res cmd");
+        assert!(
+            res_cmd
+                .find_subcommand("test")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("双跳")
         );
     }
 }
