@@ -7,6 +7,7 @@ pub mod cli_format;
 pub mod cli_manager;
 pub mod config_generator;
 pub mod ctl_ports;
+pub mod ctl_probe;
 pub mod ctl_res;
 pub mod ctl_rules;
 pub mod ctl_server;

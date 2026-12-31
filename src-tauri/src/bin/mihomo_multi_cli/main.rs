@@ -5,6 +5,7 @@ mod handlers;
 mod help;
 mod lifecycle;
 mod port_handlers;
+mod probe_handlers;
 mod res_handlers;
 mod rule_handlers;
 mod speed_handlers;
@@ -1230,5 +1231,74 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(port_help.contains("1048576"));
+    }
+
+    #[test]
+    fn parses_slice_08_ip_quality_unlock_commands() {
+        use args::{IpAction, QualityAction, UnlockAction};
+        // Backward-compatible `mm ip <port>`
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "ip", "17890", "-c", "--timeout", "5000"])
+                .expect("ip port shorthand")
+                .command,
+            Commands::Ip {
+                port: Some(17890),
+                copy: true,
+                timeout: Some(5000),
+                action: None,
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "ip", "direct"]).expect("ip direct").command,
+            Commands::Ip {
+                action: Some(IpAction::Direct { .. }),
+                ..
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "ip", "node", "HK 01", "--sub", "Work"])
+                .expect("ip node")
+                .command,
+            Commands::Ip {
+                action: Some(IpAction::Node { name, sub: Some(s), .. }),
+                ..
+            } if name == "HK 01" && s == "Work"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "quality", "port", "17890", "--retry", "ippure"])
+                .expect("quality port")
+                .command,
+            Commands::Quality {
+                action: QualityAction::Port { port: 17890, retry: Some(r), .. }
+            } if r == "ippure"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "unlock", "node", "JP 01"])
+                .expect("unlock node")
+                .command,
+            Commands::Unlock {
+                action: UnlockAction::Node { name, .. }
+            } if name == "JP 01"
+        ));
+
+        let cmd = localize_command(Cli::command(), Lang::Zh);
+        let ip_cmd = cmd.find_subcommand("ip").expect("ip cmd");
+        assert!(ip_cmd.get_about().unwrap().to_string().contains("节点"));
+        assert!(
+            cmd.find_subcommand("quality")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("纯净度")
+        );
+        assert!(
+            cmd.find_subcommand("unlock")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("解锁")
+        );
     }
 }

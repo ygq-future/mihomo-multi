@@ -3,7 +3,6 @@ use crate::core::cli_format::{
     CopyFormat, EnvFormatError, ShellKind, build_all_copy_values, build_copy_value, build_env_set_command,
     build_env_unset_command,
 };
-use crate::core::egress_probe;
 use crate::models::{EnvProxyStatus, InboundProtocol, PortMapping, ProfileItem, SystemProxyStatus, TunStatus};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -490,14 +489,6 @@ struct EnvProxyActionResponse {
     command: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct IpProbeRequest {
-    port: u16,
-    #[serde(default)]
-    timeout_ms: Option<u64>,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CopyItem {
@@ -574,7 +565,11 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("POST", "/v1/tun") => handle_set_tun(req, state).await,
         ("GET", "/v1/env") => HttpResponse::ok(&state.build_env_proxy_status()),
         ("POST", "/v1/env") => handle_set_env(req, state).await,
-        ("POST", "/v1/ip") => handle_probe_ip(req, state).await,
+        ("POST", "/v1/ip") => crate::core::ctl_probe::handle_probe_ip(req, state).await,
+        ("POST", "/v1/quality/port") => crate::core::ctl_probe::handle_quality_port(req, state).await,
+        ("POST", "/v1/quality/node") => crate::core::ctl_probe::handle_quality_node(req, state).await,
+        ("POST", "/v1/unlock/port") => crate::core::ctl_probe::handle_unlock_port(req, state).await,
+        ("POST", "/v1/unlock/node") => crate::core::ctl_probe::handle_unlock_node(req, state).await,
         ("GET", "/v1/copy") => handle_copy(req, state),
         ("POST", "/v1/lang") => handle_set_lang(req, state),
         ("POST", "/v1/show") => handle_show_window(state),
@@ -1675,26 +1670,6 @@ async fn handle_set_env(req: &HttpRequest, state: &AppState) -> HttpResponse {
     HttpResponse::ok(&EnvProxyActionResponse { status, shell, command })
 }
 
-async fn handle_probe_ip(req: &HttpRequest, state: &AppState) -> HttpResponse {
-    let body: IpProbeRequest = match parse_json_body(&req.body) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-
-    let mappings = state.port_router.get_port_mappings();
-    let Some(mapping) = mappings.into_iter().find(|m| m.port == body.port) else {
-        return HttpResponse::err(404, "Not Found", format!("port mapping {} not found", body.port));
-    };
-    if !mapping.enabled {
-        return HttpResponse::err(409, "Conflict", format!("port mapping {} is disabled", body.port));
-    }
-
-    match egress_probe::query_port_egress_info(mapping.port, mapping.protocol, body.timeout_ms).await {
-        Ok(info) => HttpResponse::ok(&info),
-        Err(err) => HttpResponse::err(502, "Bad Gateway", err.to_string()),
-    }
-}
-
 fn handle_copy(req: &HttpRequest, state: &AppState) -> HttpResponse {
     let Some(port) = req.query.get("port").and_then(|s| s.parse::<u16>().ok()) else {
         return HttpResponse::err(400, "Bad Request", "missing or invalid query parameter 'port'");
@@ -2469,6 +2444,85 @@ mod tests {
         // Speed cancel always returns 200
         let speed_cancel = send_raw(ctl_port, &post("/v1/speed/cancel", "{}")).await;
         assert!(speed_cancel.starts_with("HTTP/1.1 200 OK"));
+
+        handle.shutdown();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn ctl_server_probe_quality_unlock_validation() {
+        let temp_dir = std::env::temp_dir().join(format!("mhm-ctl-probe-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let state = AppState::new(temp_dir.clone());
+        let mut handle = start_ctl_server(state).await.expect("start ctl server");
+        let ctl_port = handle.info.port;
+        let token = handle.info.token.clone();
+
+        let post = |path: &str, body: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+
+        // Invalid ip mode -> 400; missing port -> 400; unknown port -> 404
+        assert!(
+            send_raw(ctl_port, &post("/v1/ip", r#"{"mode":"bogus"}"#))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/ip", r#"{}"#))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/ip", r#"{"port":19999}"#))
+                .await
+                .starts_with("HTTP/1.1 404 Not Found")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/ip", r#"{"mode":"node"}"#))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/ip", r#"{"mode":"node","node":"HK 01"}"#))
+                .await
+                .starts_with("HTTP/1.1 409 Conflict")
+        );
+
+        // Quality retry source validation -> 400; core stopped -> 409
+        assert!(
+            send_raw(
+                ctl_port,
+                &post("/v1/quality/port", r#"{"port":17890,"retry":"invalid"}"#)
+            )
+            .await
+            .starts_with("HTTP/1.1 400 Bad Request")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/quality/port", r#"{"port":17890}"#))
+                .await
+                .starts_with("HTTP/1.1 409 Conflict")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/quality/node", r#"{"node":"HK 01"}"#))
+                .await
+                .starts_with("HTTP/1.1 409 Conflict")
+        );
+
+        // Unlock core stopped -> 409
+        assert!(
+            send_raw(ctl_port, &post("/v1/unlock/port", r#"{"port":17890}"#))
+                .await
+                .starts_with("HTTP/1.1 409 Conflict")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/unlock/node", r#"{"node":"HK 01"}"#))
+                .await
+                .starts_with("HTTP/1.1 409 Conflict")
+        );
 
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&temp_dir);

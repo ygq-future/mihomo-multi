@@ -222,7 +222,7 @@ Blocked by: Slice 02
 
 ## Slice 08: 出口 IP 扩展、IP 纯净度与流媒体解锁（`ip` / `quality` / `unlock`）
 
-Status: pending
+Status: done
 Blocked by: Slice 01
 
 ### What to build
@@ -233,12 +233,12 @@ Blocked by: Slice 01
 
 ### Acceptance Criteria
 
-- [ ] 既有 `mm ip <port> [-c] [--timeout]` 调用形式完全向后兼容，新增 `direct` 与 `node` 子模式
-- [ ] `mm quality` 支持查看完整纯净度报告以及指定来源重试；端口未启用或核心未运行时返回清晰错误
-- [ ] `mm unlock` 输出各项服务的解锁状态与地区摘要（以及 `--json` 完整结构）
-- [ ] 全部子命令具备完整中英 `--help` 与 `--json` 输出
-- [ ] 单元测试 + `ctl_server` 路由测试通过
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑 `mm-dev ip direct --json` 及已启用端口的 `mm-dev ip <port>`、`mm-dev quality port <port> --json`、`mm-dev unlock port <port> --json` 验证
+- [x] 既有 `mm ip <port> [-c] [--timeout]` 调用形式完全向后兼容，新增 `direct` 与 `node` 子模式
+- [x] `mm quality` 支持查看完整纯净度报告以及指定来源重试；端口未启用或核心未运行时返回清晰错误
+- [x] `mm unlock` 输出各项服务的解锁状态与地区摘要（以及 `--json` 完整结构）
+- [x] 全部子命令具备完整中英 `--help` 与 `--json` 输出
+- [x] 单元测试 + `ctl_server` 路由测试通过
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑 `mm-dev ip direct --json` 及已启用端口的 `mm-dev ip <port>`、`mm-dev quality port <port> --json`、`mm-dev unlock port <port> --json` 验证
 
 ---
 

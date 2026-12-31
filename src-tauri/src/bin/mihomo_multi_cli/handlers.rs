@@ -1299,36 +1299,30 @@ pub fn run_ctl_command(
             eprintln!("{} {status}", err_palette.dim("Terminal Env:"));
             println!("{cmd}");
         }
-        Commands::Ip { port, copy, timeout } => {
-            let data = client.post(
-                "/v1/ip",
-                &json!({ "port": port, "timeoutMs": timeout }),
-                Duration::from_secs(30),
+        Commands::Ip {
+            port,
+            copy,
+            timeout,
+            action,
+        } => {
+            crate::probe_handlers::handle_ip_command(
+                crate::probe_handlers::IpCommandArgs {
+                    port,
+                    copy,
+                    timeout,
+                    action,
+                },
+                client,
+                cli.json,
+                lang,
+                palette,
             )?;
-            let ip = data["ip"].as_str().unwrap_or("").to_string();
-            if copy && !ip.is_empty() {
-                copy_to_clipboard(&ip)?;
-            }
-            if cli.json {
-                print_json(&data);
-                return Ok(());
-            }
-            let location = data["location"].as_str().unwrap_or("-");
-            let country = data["countryCode"].as_str().unwrap_or("-");
-            if copy {
-                println!(
-                    "{} {} {}",
-                    palette.bold_cyan(&ip),
-                    palette.dim(&format!("({country} / {location})")),
-                    palette.bold_green("[copied]"),
-                );
-            } else {
-                println!(
-                    "{} {}",
-                    palette.bold_cyan(&ip),
-                    palette.dim(&format!("({country} / {location})")),
-                );
-            }
+        }
+        Commands::Quality { action } => {
+            crate::probe_handlers::handle_quality_command(action, client, cli.json, lang, palette)?;
+        }
+        Commands::Unlock { action } => {
+            crate::probe_handlers::handle_unlock_command(action, client, cli.json, lang, palette)?;
         }
         Commands::Copy {
             port,

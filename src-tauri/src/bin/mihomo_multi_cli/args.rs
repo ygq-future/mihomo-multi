@@ -181,16 +181,38 @@ pub enum Commands {
     /// Bind or clear terminal proxy environment variables (omit port to clear)
     Env(EnvArgs),
 
-    /// Probe the current egress IP of an enabled listening port
+    /// Probe the current egress IP of a listener port, direct connection, or proxy node
+    #[command(
+        args_conflicts_with_subcommands = true,
+        after_help = "Examples:\n  mm ip 17890\n  mm ip 17890 -c --timeout 8000\n  mm ip direct\n  mm ip node \"HK 01\" --sub Work"
+    )]
     Ip {
-        /// Listening port number
-        port: u16,
+        /// Listening port number (backward-compatible shorthand)
+        port: Option<u16>,
         /// Copy the probed IP address to clipboard
         #[arg(short = 'c', long)]
         copy: bool,
         /// Probe timeout in milliseconds
         #[arg(long)]
         timeout: Option<u64>,
+        #[command(subcommand)]
+        action: Option<IpAction>,
+    },
+
+    /// Probe IP purity/quality report (CleanIP + IPPure cross-check)
+    #[command(
+        after_help = "Retry sources: cleanip, ippure\n\nExamples:\n  mm quality port 17890\n  mm quality port 17890 --retry ippure\n  mm quality node \"HK 01\" --sub Work"
+    )]
+    Quality {
+        #[command(subcommand)]
+        action: QualityAction,
+    },
+
+    /// Probe streaming and AI service unlock status
+    #[command(after_help = "Examples:\n  mm unlock port 17890\n  mm unlock node \"HK 01\" --sub Work --timeout 12000")]
+    Unlock {
+        #[command(subcommand)]
+        action: UnlockAction,
     },
 
     /// Output or copy quick-copy proxy strings (env, host, http, socks5, curl)
@@ -960,6 +982,96 @@ pub enum SpeedAction {
 
     /// Cancel an active download speed test
     Cancel,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum IpAction {
+    /// Probe direct (non-proxied) egress IP
+    Direct {
+        /// Copy the probed IP address to clipboard
+        #[arg(short = 'c', long)]
+        copy: bool,
+        /// Probe timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// Probe egress IP through a specific proxy node
+    Node {
+        /// Node name (or DIRECT)
+        name: String,
+        /// Optional subscription name or ID to disambiguate duplicate names
+        #[arg(long)]
+        sub: Option<String>,
+        /// Copy the probed IP address to clipboard
+        #[arg(short = 'c', long)]
+        copy: bool,
+        /// Probe timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// Probe egress IP through an enabled listening port
+    Port {
+        /// Listening port number
+        port: u16,
+        /// Copy the probed IP address to clipboard
+        #[arg(short = 'c', long)]
+        copy: bool,
+        /// Probe timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum QualityAction {
+    /// Probe IP quality through an enabled listening port
+    Port {
+        /// Listening port number
+        port: u16,
+        /// Retry a single source using the cached/previous report: cleanip or ippure
+        #[arg(long)]
+        retry: Option<String>,
+        /// Probe timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// Probe IP quality through a specific proxy node
+    Node {
+        /// Node name (or DIRECT)
+        name: String,
+        /// Optional subscription name or ID to disambiguate duplicate names
+        #[arg(long)]
+        sub: Option<String>,
+        /// Retry a single source using the cached/previous report: cleanip or ippure
+        #[arg(long)]
+        retry: Option<String>,
+        /// Probe timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum UnlockAction {
+    /// Probe streaming and AI service unlock status through an enabled listening port
+    Port {
+        /// Listening port number
+        port: u16,
+        /// Probe timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// Probe streaming and AI service unlock status through a specific proxy node
+    Node {
+        /// Node name (or DIRECT)
+        name: String,
+        /// Optional subscription name or ID to disambiguate duplicate names
+        #[arg(long)]
+        sub: Option<String>,
+        /// Probe timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
 }
 
 #[derive(Args, Debug)]
