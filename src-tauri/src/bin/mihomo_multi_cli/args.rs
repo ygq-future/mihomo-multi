@@ -84,6 +84,15 @@ pub enum Commands {
     #[command(after_help = "Examples:\n  mm restart-admin\n  mm restart-admin --json")]
     RestartAdmin,
 
+    /// Manage global and per-port routing rules (plus shared preset services)
+    #[command(
+        after_help = "Match types: domain-suffix, domain, domain-regex, domain-keyword, ip-cidr\nTarget types: direct, port (--target-port), node (--target-sub + --target-node)\n\nExamples:\n  mm rule presets --category ai\n  mm rule list --global\n  mm rule add --global --preset openai --target port --target-port 17890\n  mm rule add --port 17890 --name Internal --match ip-cidr --payload 10.0.0.0/8 --target direct\n  mm rule move --global r-123456 --to 0"
+    )]
+    Rule {
+        #[command(subcommand)]
+        action: RuleAction,
+    },
+
     /// Manage residential proxy exits and test chain egress
     #[command(
         after_help = "Examples:\n  mm res list\n  mm res show US-Home\n  mm res add --name US-Home --protocol socks5 --server proxy.example.com --port 1080 --username user --password pass\n  mm res test --res US-Home --sub Work --node HK-01\n  mm res test --upstream-sub Work --upstream-node HK-01 --exit-node JP-01"
@@ -444,6 +453,158 @@ pub enum PortAction {
         port: u16,
         /// Optional action: "clear" to remove recorded process history
         action: Option<String>,
+    },
+}
+
+#[derive(clap::Args, Debug, Clone)]
+#[group(required = true, multiple = false)]
+pub struct RuleScopeArgs {
+    /// Target global routing rules
+    #[arg(long)]
+    pub global: bool,
+    /// Target rules on a specific port listener
+    #[arg(long)]
+    pub port: Option<u16>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum RuleAction {
+    /// List built-in preset services (shared with the desktop UI)
+    Presets {
+        /// Optional category filter: ai, social, dev, media, game, general
+        #[arg(long)]
+        category: Option<String>,
+        /// Optional keyword filter (matches id, name, description, or domains)
+        #[arg(long, short = 'q')]
+        query: Option<String>,
+    },
+
+    /// List global or per-port routing rules in priority order
+    #[command(visible_alias = "ls")]
+    List {
+        #[command(flatten)]
+        scope: RuleScopeArgs,
+    },
+
+    /// Add a routing rule from a preset service or custom match payloads
+    #[command(
+        after_help = "Match types: domain-suffix, domain, domain-regex, domain-keyword, ip-cidr\nTarget types: direct, port (--target-port), node (--target-sub + --target-node)\n\nExamples:\n  mm rule add --global --preset openai --target port --target-port 17890\n  mm rule add --port 17890 --name MySite --match domain-suffix --payload example.com --payload example.org --target direct"
+    )]
+    Add {
+        #[command(flatten)]
+        scope: RuleScopeArgs,
+        /// Preset service ID (run `mm rule presets` to list IDs)
+        #[arg(long, conflicts_with_all = ["match_type", "payload"])]
+        preset: Option<String>,
+        /// Rule display name (defaults to first payload for custom rules)
+        #[arg(long)]
+        name: Option<String>,
+        /// Match type: domain-suffix, domain, domain-regex, domain-keyword, ip-cidr
+        #[arg(long = "match")]
+        match_type: Option<String>,
+        /// Match payload (repeatable for multiple domains/CIDRs)
+        #[arg(long)]
+        payload: Vec<String>,
+        /// Target type: direct, port, or node
+        #[arg(long)]
+        target: String,
+        /// Target subscription name or ID (required when --target node)
+        #[arg(long)]
+        target_sub: Option<String>,
+        /// Target proxy node name (required when --target node)
+        #[arg(long)]
+        target_node: Option<String>,
+        /// Target listener port number (required when --target port)
+        #[arg(long)]
+        target_port: Option<u16>,
+        /// Create rule in disabled state
+        #[arg(long)]
+        disabled: bool,
+    },
+
+    /// Edit an existing routing rule
+    Edit {
+        #[command(flatten)]
+        scope: RuleScopeArgs,
+        /// Rule ID or unique prefix (>=6 chars)
+        id: String,
+        /// New display name
+        #[arg(long)]
+        name: Option<String>,
+        /// New match type: domain-suffix, domain, domain-regex, domain-keyword, ip-cidr
+        #[arg(long = "match")]
+        match_type: Option<String>,
+        /// Replace payloads (repeatable)
+        #[arg(long)]
+        payload: Vec<String>,
+        /// New target type: direct, port, or node
+        #[arg(long)]
+        target: Option<String>,
+        /// New target subscription name or ID
+        #[arg(long)]
+        target_sub: Option<String>,
+        /// New target proxy node name
+        #[arg(long)]
+        target_node: Option<String>,
+        /// New target listener port number
+        #[arg(long)]
+        target_port: Option<u16>,
+        /// Enable rule
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+        /// Disable rule
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
+    },
+
+    /// Delete a routing rule
+    #[command(visible_alias = "delete")]
+    Rm {
+        #[command(flatten)]
+        scope: RuleScopeArgs,
+        /// Rule ID or unique prefix (>=6 chars)
+        id: String,
+    },
+
+    /// Enable a routing rule
+    Enable {
+        #[command(flatten)]
+        scope: RuleScopeArgs,
+        /// Rule ID or unique prefix (>=6 chars)
+        id: String,
+    },
+
+    /// Disable a routing rule
+    Disable {
+        #[command(flatten)]
+        scope: RuleScopeArgs,
+        /// Rule ID or unique prefix (>=6 chars)
+        id: String,
+    },
+
+    /// Reorder a routing rule to a 0-based priority index
+    Move {
+        #[command(flatten)]
+        scope: RuleScopeArgs,
+        /// Rule ID or unique prefix (>=6 chars)
+        id: String,
+        /// Destination 0-based index (0 = highest priority)
+        #[arg(long)]
+        to: usize,
+    },
+
+    /// Test connectivity/latency for a routing rule's target exit
+    Test {
+        #[command(flatten)]
+        scope: RuleScopeArgs,
+        /// Rule ID or unique prefix (>=6 chars)
+        id: String,
+        /// Optional test URL (for node targets)
+        #[arg(long)]
+        url: Option<String>,
+        /// Optional timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u32>,
     },
 }
 

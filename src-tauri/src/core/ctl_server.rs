@@ -548,6 +548,14 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("POST", "/v1/res/edit") => crate::core::ctl_res::handle_edit_res(req, state).await,
         ("POST", "/v1/res/rm") => crate::core::ctl_res::handle_remove_res(req, state).await,
         ("POST", "/v1/res/test") => crate::core::ctl_res::handle_test_res(req, state).await,
+        ("GET", "/v1/rules/presets") => crate::core::ctl_rules::handle_list_presets(req),
+        ("GET", "/v1/rules") => crate::core::ctl_rules::handle_list_rules(req, state),
+        ("POST", "/v1/rules/add") => crate::core::ctl_rules::handle_add_rule(req, state).await,
+        ("POST", "/v1/rules/edit") => crate::core::ctl_rules::handle_edit_rule(req, state).await,
+        ("POST", "/v1/rules/rm") => crate::core::ctl_rules::handle_remove_rule(req, state).await,
+        ("POST", "/v1/rules/toggle") => crate::core::ctl_rules::handle_toggle_rule(req, state).await,
+        ("POST", "/v1/rules/move") => crate::core::ctl_rules::handle_move_rule(req, state).await,
+        ("POST", "/v1/rules/test") => crate::core::ctl_rules::handle_test_rule(req, state).await,
         ("GET", "/v1/nodes") => handle_list_nodes(req, state),
         ("POST", "/v1/test/node") => handle_test_node(req, state).await,
         ("POST", "/v1/test/sub") => handle_test_sub(req, state).await,
@@ -2270,6 +2278,129 @@ mod tests {
         assert!(rm_ok.starts_with("HTTP/1.1 200 OK"));
 
         let _ = send_raw(ctl_port, &post("/v1/ports/rm", &format!(r#"{{"port":{test_port}}}"#))).await;
+        handle.shutdown();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn ctl_server_rule_crud_move_and_validation() {
+        let temp_dir = std::env::temp_dir().join(format!("mhm-ctl-rule-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let state = AppState::new(temp_dir.clone());
+        let mut handle = start_ctl_server(state).await.expect("start ctl server");
+        let ctl_port = handle.info.port;
+        let token = handle.info.token.clone();
+
+        let post = |path: &str, body: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        let get =
+            |path: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+
+        // Presets endpoint returns shared SSOT entries
+        let presets = send_raw(ctl_port, &get("/v1/rules/presets?category=ai")).await;
+        assert!(presets.starts_with("HTTP/1.1 200 OK"));
+        assert!(presets.contains("\"openai\""));
+
+        // Scope validation: missing or both rejected
+        assert!(
+            send_raw(ctl_port, &get("/v1/rules"))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+        assert!(
+            send_raw(ctl_port, &get("/v1/rules?scope=global&port=17890"))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+
+        // Invalid IP-CIDR rejected
+        let bad_cidr = serde_json::json!({
+            "global": true,
+            "name": "BadCidr",
+            "matchType": "ip-cidr",
+            "payloads": ["not-a-cidr"],
+            "targetType": "direct"
+        })
+        .to_string();
+        assert!(
+            send_raw(ctl_port, &post("/v1/rules/add", &bad_cidr))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+
+        // Add preset + duplicate rejected
+        let add_preset = serde_json::json!({
+            "global": true,
+            "preset": "openai",
+            "targetType": "direct"
+        })
+        .to_string();
+        let r1 = send_raw(ctl_port, &post("/v1/rules/add", &add_preset)).await;
+        assert!(r1.starts_with("HTTP/1.1 200 OK"), "r1: {r1}");
+        let r1_json: serde_json::Value =
+            serde_json::from_str(r1.split_once("\r\n\r\n").expect("split").1).expect("parse r1");
+        let id1 = r1_json["data"]["id"].as_str().expect("id1").to_string();
+
+        assert!(
+            send_raw(ctl_port, &post("/v1/rules/add", &add_preset))
+                .await
+                .starts_with("HTTP/1.1 409 Conflict")
+        );
+
+        // Add custom IP-CIDR rule, move, toggle, edit, rm
+        let add_custom = serde_json::json!({
+            "global": true,
+            "name": "LanRule",
+            "matchType": "ip-cidr",
+            "payloads": ["10.0.0.0/8"],
+            "targetType": "direct"
+        })
+        .to_string();
+        let r2 = send_raw(ctl_port, &post("/v1/rules/add", &add_custom)).await;
+        assert!(r2.starts_with("HTTP/1.1 200 OK"), "r2: {r2}");
+        let r2_json: serde_json::Value =
+            serde_json::from_str(r2.split_once("\r\n\r\n").expect("split").1).expect("parse r2");
+        let id2 = r2_json["data"]["id"].as_str().expect("id2").to_string();
+
+        let moved = send_raw(
+            ctl_port,
+            &post("/v1/rules/move", &format!(r#"{{"global":true,"id":"{id1}","to":0}}"#)),
+        )
+        .await;
+        assert!(moved.starts_with("HTTP/1.1 200 OK"));
+
+        let toggled = send_raw(
+            ctl_port,
+            &post(
+                "/v1/rules/toggle",
+                &format!(r#"{{"global":true,"id":"{id2}","enabled":false}}"#),
+            ),
+        )
+        .await;
+        assert!(toggled.starts_with("HTTP/1.1 200 OK"));
+        assert!(toggled.contains("\"enabled\":false"));
+
+        assert!(
+            send_raw(
+                ctl_port,
+                &post("/v1/rules/rm", &format!(r#"{{"global":true,"id":"{id1}"}}"#))
+            )
+            .await
+            .starts_with("HTTP/1.1 200 OK")
+        );
+        assert!(
+            send_raw(
+                ctl_port,
+                &post("/v1/rules/rm", &format!(r#"{{"global":true,"id":"{id2}"}}"#))
+            )
+            .await
+            .starts_with("HTTP/1.1 200 OK")
+        );
+
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

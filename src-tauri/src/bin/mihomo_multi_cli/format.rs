@@ -421,3 +421,17 @@ pub fn format_uptime(secs: u64, lang: Lang) -> String {
         format!("{days}d {rem_hours}h")
     }
 }
+
+pub fn url_encode_query(value: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => {
+                let _ = write!(out, "%{byte:02X}");
+            }
+        }
+    }
+    out
+}

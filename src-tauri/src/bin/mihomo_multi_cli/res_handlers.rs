@@ -1,10 +1,9 @@
 use crate::args::ResAction;
 use crate::client::CtlClient;
-use crate::format::{Palette, clean_node_name, print_json, print_table};
+use crate::format::{Palette, clean_node_name, print_json, print_table, url_encode_query};
 use crate::handlers::pad_kv_label;
 use crate::help::Lang;
 use serde_json::{Value, json};
-use std::fmt::Write;
 use std::time::Duration;
 
 fn format_auth_badge(item: &Value, lang: Lang, palette: Palette) -> String {
@@ -93,19 +92,6 @@ pub fn render_res_detail_lines(item: &Value, lang: Lang, palette: Palette) -> Ve
 
 fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
-}
-
-fn url_encode_query(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
-            _ => {
-                let _ = write!(out, "%{byte:02X}");
-            }
-        }
-    }
-    out
 }
 
 pub fn handle_res_command(

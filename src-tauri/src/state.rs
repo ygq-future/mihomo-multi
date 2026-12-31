@@ -1400,6 +1400,40 @@ impl AppState {
         AutoUpdater::check_and_update_eligible_profiles(app_handle, self).await
     }
 
+    async fn persist_and_sync_config_with_rollback(
+        &self,
+        old_config: &AppConfig,
+        next_config: &AppConfig,
+    ) -> Result<(), String> {
+        if next_config == old_config {
+            return Ok(());
+        }
+        self.persist_config(next_config).map_err(|err| err.to_string())?;
+        if let Err(error) = self.sync_runtime_config().await {
+            self.persist_config(old_config).map_err(|rollback| {
+                crate::tr!(
+                    format!("应用运行时配置失败: {error}；恢复已保存配置失败: {rollback}"),
+                    format!(
+                        "Failed to apply runtime configuration: {error}; failed to restore saved configuration: {rollback}"
+                    )
+                )
+            })?;
+            self.sync_runtime_config().await.map_err(|rollback| {
+                crate::tr!(
+                    format!("应用运行时配置失败: {error}；恢复运行时配置失败: {rollback}"),
+                    format!(
+                        "Failed to apply runtime configuration: {error}; failed to restore runtime configuration: {rollback}"
+                    )
+                )
+            })?;
+            return Err(crate::tr!(
+                format!("应用运行时配置失败，已恢复原配置: {error}"),
+                format!("Failed to apply runtime configuration; the previous configuration was restored: {error}")
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn update_residential_proxies(
         &self,
         new_proxies: Vec<crate::models::ResidentialProxy>,
@@ -1415,28 +1449,21 @@ impl AppState {
 
         let mut next_config = old_config.clone();
         next_config.residential_proxies = normalized.clone();
-        if next_config != old_config {
-            self.persist_config(&next_config).map_err(|err| err.to_string())?;
-            if let Err(error) = self.sync_runtime_config().await {
-                self.persist_config(&old_config).map_err(|rollback| {
-                    crate::tr!(
-                        format!("应用运行时配置失败: {error}；恢复已保存配置失败: {rollback}"),
-                        format!("Failed to apply runtime configuration: {error}; failed to restore saved configuration: {rollback}")
-                    )
-                })?;
-                self.sync_runtime_config().await.map_err(|rollback| {
-                    crate::tr!(
-                        format!("应用运行时配置失败: {error}；恢复运行时配置失败: {rollback}"),
-                        format!("Failed to apply runtime configuration: {error}; failed to restore runtime configuration: {rollback}")
-                    )
-                })?;
-                return Err(crate::tr!(
-                    format!("应用运行时配置失败，已恢复原配置: {error}"),
-                    format!("Failed to apply runtime configuration; the previous configuration was restored: {error}")
-                ));
-            }
-        }
+        self.persist_and_sync_config_with_rollback(&old_config, &next_config)
+            .await?;
         Ok(normalized)
+    }
+
+    pub async fn update_global_rules(
+        &self,
+        new_rules: Vec<crate::models::PortRule>,
+    ) -> Result<Vec<crate::models::PortRule>, String> {
+        let old_config = self.config.read().clone();
+        let mut next_config = old_config.clone();
+        next_config.global_rules = new_rules.clone();
+        self.persist_and_sync_config_with_rollback(&old_config, &next_config)
+            .await?;
+        Ok(new_rules)
     }
 }
 

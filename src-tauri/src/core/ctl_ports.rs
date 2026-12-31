@@ -137,7 +137,7 @@ fn parse_protocol(raw: &str) -> Result<InboundProtocol, HttpResponse> {
     }
 }
 
-fn find_mapping_by_port(state: &AppState, port: u16) -> Result<PortMapping, HttpResponse> {
+pub(crate) fn find_mapping_by_port(state: &AppState, port: u16) -> Result<PortMapping, HttpResponse> {
     state
         .port_router
         .get_port_mappings()

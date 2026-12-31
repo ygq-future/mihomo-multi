@@ -170,7 +170,7 @@ Blocked by: Slice 04
 
 ## Slice 06: 分流规则与前后端共享预设服务（`rule`）
 
-Status: pending
+Status: done
 Blocked by: Slice 04
 
 ### What to build
@@ -188,13 +188,13 @@ Blocked by: Slice 04
 
 ### Acceptance Criteria
 
-- [ ] 前端 `presetServices.ts` 与 Rust 端共用同一份预设服务数据，前端现有构建与测试保持通过
-- [ ] 完整支持全部 5 种匹配类型（`domain-suffix`/`domain`/`domain-regex`/`domain-keyword`/`ip-cidr`）与 3 种目标类型（`node`/`port`/`direct`）
-- [ ] `--global` 与 `--port <port>` 严格互斥且必选其一；规则变更后立即持久化并热重载 Mihomo
-- [ ] 支持按预设服务 ID（如 `openai`、`claude`、`github` 等）添加规则，重复添加预设或非法匹配载荷时给出清晰提示
-- [ ] 全部子命令具备完整中英 `--help`（含 5 类匹配类型和 3 类目标的取值说明与示例）与 `--json` 输出
-- [ ] 单元测试 + 前端测试（含共享预设数据完整性检查）通过
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑「`rule presets --category ai` → 全局与端口 `rule add`（预设+自定义）→ `rule list` → `rule move` → `rule disable/enable` → `rule rm`」闭环并清理测试规则
+- [x] 前端 `presetServices.ts` 与 Rust 端共用同一份预设服务数据，前端现有构建与测试保持通过
+- [x] 完整支持全部 5 种匹配类型（`domain-suffix`/`domain`/`domain-regex`/`domain-keyword`/`ip-cidr`）与 3 种目标类型（`node`/`port`/`direct`）
+- [x] `--global` 与 `--port <port>` 严格互斥且必选其一；规则变更后立即持久化并热重载 Mihomo
+- [x] 支持按预设服务 ID（如 `openai`、`claude`、`github` 等）添加规则，重复添加预设或非法匹配载荷时给出清晰提示
+- [x] 全部子命令具备完整中英 `--help`（含 5 类匹配类型和 3 类目标的取值说明与示例）与 `--json` 输出
+- [x] 单元测试 + 前端测试（含共享预设数据完整性检查）通过
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑「`rule presets --category ai` → 全局与端口 `rule add`（预设+自定义）→ `rule list` → `rule move` → `rule disable/enable` → `rule rm`」闭环并清理测试规则
 
 ---
 

@@ -6,6 +6,7 @@ mod help;
 mod lifecycle;
 mod port_handlers;
 mod res_handlers;
+mod rule_handlers;
 
 use args::{Cli, Commands};
 use clap::{CommandFactory, FromArgMatches};
@@ -1123,5 +1124,50 @@ mod tests {
                 .to_string()
                 .contains("双跳")
         );
+    }
+
+    #[test]
+    fn parses_slice_06_rule_commands() {
+        use args::RuleAction;
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "rule", "presets", "--category", "ai"])
+                .expect("rule presets")
+                .command,
+            Commands::Rule {
+                action: RuleAction::Presets { category: Some(_), .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "mm", "rule", "add", "--global", "--preset", "openai", "--target", "direct"
+            ])
+            .expect("rule add preset")
+            .command,
+            Commands::Rule {
+                action: RuleAction::Add { preset: Some(_), .. }
+            }
+        ));
+        // --global and --port are mutually exclusive and exactly one is required
+        assert!(Cli::try_parse_from(["mm", "rule", "list"]).is_err());
+        assert!(Cli::try_parse_from(["mm", "rule", "list", "--global", "--port", "17890"]).is_err());
+
+        let cmd = localize_command(Cli::command(), Lang::Zh);
+        let rule_cmd = cmd.find_subcommand("rule").expect("rule cmd");
+        assert!(
+            rule_cmd
+                .find_subcommand("move")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("优先级")
+        );
+        let add_after = rule_cmd
+            .find_subcommand("add")
+            .unwrap()
+            .get_after_help()
+            .unwrap()
+            .to_string();
+        assert!(add_after.contains("domain-suffix") && add_after.contains("ip-cidr"));
     }
 }

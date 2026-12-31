@@ -634,6 +634,9 @@ pub fn run_ctl_command(
                 }
             }
         }
+        Commands::Rule { action } => {
+            crate::rule_handlers::handle_rule_command(action, client, cli.json, lang, palette)?;
+        }
         Commands::Res { action } => {
             crate::res_handlers::handle_res_command(action, client, cli.json, lang, palette)?;
         }
