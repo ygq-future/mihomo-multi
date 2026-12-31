@@ -851,6 +851,14 @@ pub struct ConnectionMetadata {
     pub sniff_host: Option<String>,
 }
 
+fn deserialize_null_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionItem {
@@ -859,7 +867,7 @@ pub struct ConnectionItem {
     pub upload: u64,
     pub download: u64,
     pub start: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub chains: Vec<String>,
     #[serde(default)]
     pub rule: String,
@@ -876,7 +884,7 @@ pub struct ConnectionSnapshot {
     pub upload_total: u64,
     #[serde(default)]
     pub memory: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
     pub connections: Vec<ConnectionItem>,
 }
 

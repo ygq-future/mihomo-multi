@@ -244,7 +244,7 @@ Blocked by: Slice 01
 
 ## Slice 09: 活跃连接、嗅探访问日志与节点可用性分析（`conn` / `sniff` / `analytics`）
 
-Status: pending
+Status: done
 Blocked by: Slice 02
 
 ### What to build
@@ -255,13 +255,13 @@ Blocked by: Slice 02
 
 ### Acceptance Criteria
 
-- [ ] `mm conn list` 支持按端口/关键词过滤，清晰展示连接 ID、目标域名/IP、入站端口、匹配规则、代理链、进程名与上下行流量/速度
-- [ ] `mm conn close <id>` 与 `mm conn close-all` 正常关闭连接并返回结果
-- [ ] `mm sniff logs` 支持时间戳、端口过滤与条数限制，输出结构化域名/目标记录（含 `--json`）
-- [ ] `mm analytics show` 展示时间窗内的节点排行、维度得分与异常统计；`weights set` 支持 7 项权重参数并校验合法范围；`weights reset` 恢复默认权重；`clear` 清空分析记录
-- [ ] 全部子命令具备完整中英 `--help` 与 `--json` 输出
-- [ ] 单元测试 + `ctl_server` 路由测试通过
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑 `mm-dev conn list --json`、`mm-dev sniff logs --limit 10 --json`、`mm-dev analytics show --hours 24 --json`、`mm-dev analytics weights get --json` 验证
+- [x] `mm conn list` 支持按端口/关键词过滤，清晰展示连接 ID、目标域名/IP、入站端口、匹配规则、代理链、进程名与上下行流量/速度
+- [x] `mm conn close <id>` 与 `mm conn close-all` 正常关闭连接并返回结果
+- [x] `mm sniff logs` 支持时间戳、端口过滤与条数限制，输出结构化域名/目标记录（含 `--json`）
+- [x] `mm analytics show` 展示时间窗内的节点排行、维度得分与异常统计；`weights set` 支持 7 项权重参数并校验合法范围；`weights reset` 恢复默认权重；`clear` 清空分析记录
+- [x] 全部子命令具备完整中英 `--help` 与 `--json` 输出
+- [x] 单元测试 + `ctl_server` 路由测试通过
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑 `mm-dev conn list --json`、`mm-dev sniff logs --limit 10 --json`、`mm-dev analytics show --hours 24 --json`、`mm-dev analytics weights get --json` 验证
 
 ---
 

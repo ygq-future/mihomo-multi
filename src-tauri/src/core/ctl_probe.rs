@@ -136,7 +136,7 @@ fn resolve_node_target(
     }
 }
 
-fn require_core_running(state: &AppState) -> Result<(), HttpResponse> {
+pub(crate) fn require_core_running(state: &AppState) -> Result<(), HttpResponse> {
     if state.engine.get_status().running {
         Ok(())
     } else {

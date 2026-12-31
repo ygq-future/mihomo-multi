@@ -1465,6 +1465,29 @@ impl AppState {
             .await?;
         Ok(new_rules)
     }
+
+    pub async fn get_sniffed_access_logs(
+        &self,
+        since_epoch_ms: u64,
+    ) -> Result<Vec<crate::models::SniffedAccessLogEntry>, String> {
+        let log_dir = self.engine.work_dir().join("logs");
+        let app_dir = self.app_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut entries = crate::core::supervisor::read_recent_access_logs(&log_dir, since_epoch_ms);
+            if app_dir.to_string_lossy().ends_with(".dev")
+                && let Some(parent) = app_dir.parent()
+            {
+                let prod_log_dir = parent.join("com.mihomo.multi").join("core").join("logs");
+                if prod_log_dir.is_dir() {
+                    let prod_entries = crate::core::supervisor::read_recent_access_logs(&prod_log_dir, since_epoch_ms);
+                    entries.extend(prod_entries);
+                }
+            }
+            entries
+        })
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+    }
 }
 
 #[cfg(test)]

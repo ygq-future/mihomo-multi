@@ -570,6 +570,15 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("POST", "/v1/quality/node") => crate::core::ctl_probe::handle_quality_node(req, state).await,
         ("POST", "/v1/unlock/port") => crate::core::ctl_probe::handle_unlock_port(req, state).await,
         ("POST", "/v1/unlock/node") => crate::core::ctl_probe::handle_unlock_node(req, state).await,
+        ("GET", "/v1/conn") => crate::core::ctl_obs::handle_list_connections(req, state).await,
+        ("POST", "/v1/conn/close") => crate::core::ctl_obs::handle_close_connection(req, state).await,
+        ("POST", "/v1/conn/close-all") => crate::core::ctl_obs::handle_close_all_connections(state).await,
+        ("GET", "/v1/sniff/logs") => crate::core::ctl_obs::handle_sniff_logs(req, state).await,
+        ("GET", "/v1/analytics") => crate::core::ctl_obs::handle_analytics_show(req, state),
+        ("GET", "/v1/analytics/weights") => crate::core::ctl_obs::handle_analytics_weights_get(state),
+        ("POST", "/v1/analytics/weights") => crate::core::ctl_obs::handle_analytics_weights_set(req, state),
+        ("POST", "/v1/analytics/weights/reset") => crate::core::ctl_obs::handle_analytics_weights_reset(state),
+        ("POST", "/v1/analytics/clear") => crate::core::ctl_obs::handle_analytics_clear(state),
         ("GET", "/v1/copy") => handle_copy(req, state),
         ("POST", "/v1/lang") => handle_set_lang(req, state),
         ("POST", "/v1/show") => handle_show_window(state),
@@ -2523,6 +2532,96 @@ mod tests {
                 .await
                 .starts_with("HTTP/1.1 409 Conflict")
         );
+
+        handle.shutdown();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn ctl_server_obs_routes_and_validation() {
+        let temp_dir = std::env::temp_dir().join(format!("mhm-ctl-obs-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let state = AppState::new(temp_dir.clone());
+        let mut handle = start_ctl_server(state).await.expect("start ctl server");
+        let ctl_port = handle.info.port;
+        let token = handle.info.token.clone();
+
+        let get =
+            |path: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+        let post = |path: &str, body: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+
+        // Conn routes require running core -> 409
+        assert!(
+            send_raw(ctl_port, &get("/v1/conn"))
+                .await
+                .starts_with("HTTP/1.1 409 Conflict")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/conn/close", r#"{"id":"abc"}"#))
+                .await
+                .starts_with("HTTP/1.1 409 Conflict")
+        );
+        assert!(
+            send_raw(ctl_port, &post("/v1/conn/close-all", "{}"))
+                .await
+                .starts_with("HTTP/1.1 409 Conflict")
+        );
+
+        // Sniff logs work even with empty log dir
+        let sniff = send_raw(ctl_port, &get("/v1/sniff/logs?limit=10")).await;
+        assert!(sniff.starts_with("HTTP/1.1 200 OK"), "sniff: {sniff}");
+        assert!(
+            send_raw(ctl_port, &get("/v1/sniff/logs?port=abc"))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+
+        // Analytics show + weights validation + reset + clear
+        assert!(
+            send_raw(ctl_port, &get("/v1/analytics?hours=0"))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+        let show = send_raw(ctl_port, &get("/v1/analytics?hours=24")).await;
+        assert!(show.starts_with("HTTP/1.1 200 OK"));
+        let w_get = send_raw(ctl_port, &get("/v1/analytics/weights")).await;
+        assert!(w_get.starts_with("HTTP/1.1 200 OK"));
+        assert!(
+            send_raw(ctl_port, &post("/v1/analytics/weights", r#"{"timeoutCount":150}"#))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+        assert!(
+            send_raw(
+                ctl_port,
+                &post(
+                    "/v1/analytics/weights",
+                    r#"{"timeoutCount":0,"timeoutDuration":0,"connectionErrors":0,"avgSpeed":0,"maxSpeed":0,"minSpeed":0,"latencyQuality":0}"#
+                )
+            )
+            .await
+            .starts_with("HTTP/1.1 400 Bad Request")
+        );
+        let w_set = send_raw(ctl_port, &post("/v1/analytics/weights", r#"{"timeoutCount":30}"#)).await;
+        assert!(w_set.starts_with("HTTP/1.1 200 OK"));
+        assert!(w_set.contains("\"timeoutCount\":30.0"));
+        let w_reset = send_raw(ctl_port, &post("/v1/analytics/weights/reset", "{}")).await;
+        assert!(w_reset.starts_with("HTTP/1.1 200 OK"));
+        assert!(w_reset.contains("\"timeoutCount\":20.0"));
+        let cleared = send_raw(ctl_port, &post("/v1/analytics/clear", "{}")).await;
+        assert!(cleared.starts_with("HTTP/1.1 200 OK"));
+
+        // Mihomo returns `"connections": null` when idle; ensure snapshot deserializes cleanly
+        let idle_snapshot: crate::models::ConnectionSnapshot =
+            serde_json::from_str(r#"{"downloadTotal":12,"uploadTotal":34,"connections":null,"memory":56}"#)
+                .expect("deserialize idle connections snapshot");
+        assert!(idle_snapshot.connections.is_empty());
+        assert_eq!(idle_snapshot.download_total, 12);
 
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&temp_dir);

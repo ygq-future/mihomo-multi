@@ -208,6 +208,33 @@ pub enum Commands {
         action: QualityAction,
     },
 
+    /// Inspect and close active Mihomo connections
+    #[command(
+        after_help = "Examples:\n  mm conn list\n  mm conn list --port 17890 --query github\n  mm conn close <id>\n  mm conn close-all"
+    )]
+    Conn {
+        #[command(subcommand)]
+        action: ConnAction,
+    },
+
+    /// Read recent sniffed access logs (domains, ports, rules, chains)
+    #[command(
+        after_help = "Examples:\n  mm sniff logs --limit 20\n  mm sniff logs --port 17890 --since-ms 1730000000000"
+    )]
+    Sniff {
+        #[command(subcommand)]
+        action: SniffAction,
+    },
+
+    /// Inspect node availability analytics, configure weights, or clear history
+    #[command(
+        after_help = "Examples:\n  mm analytics show --hours 24\n  mm analytics weights get\n  mm analytics weights set --timeout-count 30 --latency-quality 20\n  mm analytics weights reset\n  mm analytics clear"
+    )]
+    Analytics {
+        #[command(subcommand)]
+        action: AnalyticsAction,
+    },
+
     /// Probe streaming and AI service unlock status
     #[command(after_help = "Examples:\n  mm unlock port 17890\n  mm unlock node \"HK 01\" --sub Work --timeout 12000")]
     Unlock {
@@ -1049,6 +1076,92 @@ pub enum QualityAction {
         #[arg(long)]
         timeout: Option<u64>,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConnAction {
+    /// List active connections (filterable by inbound port or keyword)
+    #[command(visible_alias = "ls")]
+    List {
+        /// Filter by inbound listener port
+        #[arg(long)]
+        port: Option<u16>,
+        /// Filter by host, IP, process, rule, chain, or ID keyword
+        #[arg(long, short = 'q')]
+        query: Option<String>,
+    },
+    /// Close a specific connection by ID
+    Close {
+        /// Connection ID from `mm conn list`
+        id: String,
+    },
+    /// Close all active connections
+    CloseAll,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SniffAction {
+    /// Read recent sniffed domain access log entries
+    Logs {
+        /// Only return entries at or after this epoch timestamp in milliseconds
+        #[arg(long)]
+        since_ms: Option<u64>,
+        /// Filter by inbound listener port
+        #[arg(long)]
+        port: Option<u16>,
+        /// Maximum number of entries to return (default: 100)
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AnalyticsAction {
+    /// Show node availability dashboard summary and rankings
+    Show {
+        /// Time window in hours (default: 24)
+        #[arg(long, default_value_t = 24)]
+        hours: u64,
+    },
+    /// View, update, or reset the 7 scoring weights (each 0..=100)
+    Weights {
+        #[command(subcommand)]
+        action: AnalyticsWeightsAction,
+    },
+    /// Clear all stored node analytics history
+    Clear,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AnalyticsWeightsAction {
+    /// Show current scoring weights
+    Get,
+    /// Update one or more scoring weights (0..=100; at least one total > 0)
+    Set {
+        /// Weight for timeout count penalty (default: 20)
+        #[arg(long)]
+        timeout_count: Option<f64>,
+        /// Weight for timeout duration penalty (default: 15)
+        #[arg(long)]
+        timeout_duration: Option<f64>,
+        /// Weight for connection error rate penalty (default: 20)
+        #[arg(long)]
+        connection_errors: Option<f64>,
+        /// Weight for active average throughput (default: 15)
+        #[arg(long)]
+        avg_speed: Option<f64>,
+        /// Weight for peak throughput (default: 10)
+        #[arg(long)]
+        max_speed: Option<f64>,
+        /// Weight for minimum active throughput (default: 5)
+        #[arg(long)]
+        min_speed: Option<f64>,
+        /// Weight for latency and jitter quality (default: 15)
+        #[arg(long)]
+        latency_quality: Option<f64>,
+    },
+    /// Reset all scoring weights to defaults
+    Reset,
 }
 
 #[derive(Subcommand, Debug)]

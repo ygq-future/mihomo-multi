@@ -6,6 +6,7 @@ pub mod clash_client;
 pub mod cli_format;
 pub mod cli_manager;
 pub mod config_generator;
+pub mod ctl_obs;
 pub mod ctl_ports;
 pub mod ctl_probe;
 pub mod ctl_res;

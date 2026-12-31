@@ -2229,23 +2229,7 @@ pub async fn get_sniffed_access_logs(
     since_epoch_ms: u64,
     state: State<'_, AppState>,
 ) -> Result<Vec<SniffedAccessLogEntry>, String> {
-    let log_dir = state.engine.work_dir().join("logs");
-    let app_dir = state.app_dir.clone();
-    tokio::task::spawn_blocking(move || {
-        let mut entries = crate::core::supervisor::read_recent_access_logs(&log_dir, since_epoch_ms);
-        if app_dir.to_string_lossy().ends_with(".dev")
-            && let Some(parent) = app_dir.parent()
-        {
-            let prod_log_dir = parent.join("com.mihomo.multi").join("core").join("logs");
-            if prod_log_dir.is_dir() {
-                let prod_entries = crate::core::supervisor::read_recent_access_logs(&prod_log_dir, since_epoch_ms);
-                entries.extend(prod_entries);
-            }
-        }
-        entries
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))
+    state.get_sniffed_access_logs(since_epoch_ms).await
 }
 
 const SNIFFER_WEBVIEW_LABEL: &str = "sniffer-sandbox";

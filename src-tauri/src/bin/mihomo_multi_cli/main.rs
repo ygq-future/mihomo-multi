@@ -4,6 +4,7 @@ mod format;
 mod handlers;
 mod help;
 mod lifecycle;
+mod obs_handlers;
 mod port_handlers;
 mod probe_handlers;
 mod res_handlers;
@@ -1299,6 +1300,54 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .contains("解锁")
+        );
+    }
+
+    #[test]
+    fn parses_slice_09_conn_sniff_analytics_commands() {
+        use args::{AnalyticsAction, AnalyticsWeightsAction, ConnAction, SniffAction};
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "conn", "list", "--port", "17890", "-q", "github"])
+                .expect("conn list")
+                .command,
+            Commands::Conn {
+                action: ConnAction::List { port: Some(17890), query: Some(q) }
+            } if q == "github"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "sniff", "logs", "--limit", "10", "--since-ms", "123"])
+                .expect("sniff logs")
+                .command,
+            Commands::Sniff {
+                action: SniffAction::Logs {
+                    limit: 10,
+                    since_ms: Some(123),
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "analytics", "weights", "set", "--timeout-count", "30"])
+                .expect("analytics weights set")
+                .command,
+            Commands::Analytics {
+                action: AnalyticsAction::Weights {
+                    action: AnalyticsWeightsAction::Set { timeout_count: Some(w), .. }
+                }
+            } if (w - 30.0).abs() < f64::EPSILON
+        ));
+
+        let cmd = localize_command(Cli::command(), Lang::Zh);
+        let analytics_cmd = cmd.find_subcommand("analytics").expect("analytics cmd");
+        let weights_cmd = analytics_cmd.find_subcommand("weights").expect("weights cmd");
+        assert!(
+            weights_cmd
+                .find_subcommand("set")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("权重")
         );
     }
 }

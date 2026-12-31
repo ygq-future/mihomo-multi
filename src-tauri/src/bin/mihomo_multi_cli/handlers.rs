@@ -1321,6 +1321,15 @@ pub fn run_ctl_command(
         Commands::Quality { action } => {
             crate::probe_handlers::handle_quality_command(action, client, cli.json, lang, palette)?;
         }
+        Commands::Conn { action } => {
+            crate::obs_handlers::handle_conn_command(action, client, cli.json, lang, palette)?;
+        }
+        Commands::Sniff { action } => {
+            crate::obs_handlers::handle_sniff_command(&action, client, cli.json, lang, palette)?;
+        }
+        Commands::Analytics { action } => {
+            crate::obs_handlers::handle_analytics_command(action, client, cli.json, lang, palette)?;
+        }
         Commands::Unlock { action } => {
             crate::probe_handlers::handle_unlock_command(action, client, cli.json, lang, palette)?;
         }
