@@ -114,7 +114,7 @@ export const Header: React.FC = () => {
     config.controllerPort !== coreStatus.controllerPort
 
   return (
-    <header className="h-[52px] px-5 border-b border-border bg-card/50 flex items-center justify-between select-none shrink-0 gap-4">
+    <header className="h-[52px] px-5 border-b border-border bg-card flex items-center justify-between select-none shrink-0 gap-4">
       <div className="min-w-0 flex-1 truncate">
         <h2 className="text-sm font-semibold text-foreground leading-tight truncate">
           {t(info.titleKey)}

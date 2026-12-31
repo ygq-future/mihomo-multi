@@ -264,7 +264,7 @@ export const Sidebar: React.FC = () => {
                   }`}
                 >
                   <div
-                    className={`rounded-xl border border-border/70 bg-secondary/35 backdrop-blur-sm shadow-xs ${
+                    className={`rounded-xl border border-border/70 bg-secondary/35 shadow-xs ${
                       sidebarCollapsed
                         ? 'p-1 flex flex-col gap-0.5 items-center'
                         : 'p-1.5 grid grid-cols-4 gap-1'

@@ -91,7 +91,7 @@ const ProxyNodeCard = React.memo<ProxyNodeCardProps>(
     const protocolProps = getProtocolBadgeProps(node.type)
 
     return (
-      <div className="proxy-node-card p-2.5 rounded-xl border border-border bg-card hover:border-primary/40 hover:shadow-sm transition-[border-color,box-shadow] flex flex-col justify-between space-y-2 group [contain:layout_style] [content-visibility:auto] [contain-intrinsic-size:84px]">
+      <div className="p-2.5 rounded-xl border border-border bg-card hover:border-primary/40 hover:shadow-sm transition-[border-color,box-shadow] flex flex-col justify-between space-y-2 group [contain:layout_style] [content-visibility:auto] [contain-intrinsic-size:84px]">
         {/* Top Row: Region Flag (fixed) + Node Name (flex-1) + Profile Name (fixed right) */}
         <div className="flex items-center gap-1.5 min-w-0">
           <RegionFlag code={node.region.code} size="md" />
@@ -180,9 +180,7 @@ const ProxyNodeCard = React.memo<ProxyNodeCardProps>(
               className={`!text-[10px] ${
                 isBound ? '!px-1.5 font-mono' : '!px-2'
               } !py-0.5 h-5 gap-1 ${
-                isBound
-                  ? 'opacity-60 text-muted-foreground bg-secondary/30'
-                  : ''
+                isBound ? 'opacity-60 text-muted-foreground' : ''
               }`}
               onClick={() =>
                 onQuickBind({
@@ -853,7 +851,7 @@ export const ProxyGridView: React.FC = () => {
       {/* Scrollable Nodes Grid Area */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden pr-1 pb-4">
         {profiles.length > 0 && selectedProfileIds.length === 0 ? (
-          <div className="border border-dashed border-border rounded-xl p-12 flex flex-col items-center justify-center text-center space-y-4 bg-card/30">
+          <div className="border border-dashed border-border rounded-xl p-12 flex flex-col items-center justify-center text-center space-y-4 bg-card">
             <div className="w-12 h-12 rounded-full bg-secondary text-muted-foreground flex items-center justify-center">
               <Layers className="w-6 h-6" />
             </div>
@@ -883,7 +881,7 @@ export const ProxyGridView: React.FC = () => {
             </Button>
           </div>
         ) : allNodes.length === 0 ? (
-          <div className="border border-dashed border-border rounded-xl p-12 flex flex-col items-center justify-center text-center space-y-4 bg-card/30">
+          <div className="border border-dashed border-border rounded-xl p-12 flex flex-col items-center justify-center text-center space-y-4 bg-card">
             <div className="w-12 h-12 rounded-full bg-secondary text-muted-foreground flex items-center justify-center">
               <Compass className="w-6 h-6" />
             </div>
@@ -904,7 +902,7 @@ export const ProxyGridView: React.FC = () => {
             </Button>
           </div>
         ) : processedNodes.length === 0 ? (
-          <div className="border border-dashed border-border rounded-xl p-10 flex flex-col items-center justify-center text-center space-y-3 bg-card/20">
+          <div className="border border-dashed border-border rounded-xl p-10 flex flex-col items-center justify-center text-center space-y-3 bg-card">
             <Search className="w-6 h-6 text-muted-foreground" />
             <div className="text-xs text-muted-foreground">
               {t('proxies.emptyNoMatch')}

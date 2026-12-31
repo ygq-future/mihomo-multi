@@ -332,6 +332,7 @@ test('strict priority ordering resolves disabled, stopped, occupied, drifted, pr
   )
   assert.equal(disabledState.health, 'disabled')
   assert.match(disabledState.cardFrameClass, /(?:^|\s)bg-card(?:\s|$)/)
+  assert.doesNotMatch(disabledState.cardFrameClass, /(?:^|\s)opacity-\d+/)
 
   const coreStoppedState = resolvePortCardState(
     makeInput({ isRunning: false, isOccupied: true }),

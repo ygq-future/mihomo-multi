@@ -496,7 +496,7 @@ export const PortTableView: React.FC = () => {
       const direct = portMappings.find(
         (m) => m.id === FIXED_DIRECT_PORT_ID || m.nodeName === 'DIRECT',
       )
-      const portToProbe = direct && direct.enabled ? direct.port : null
+      const portToProbe = direct?.enabled ? direct.port : null
       void handleProbeDirectEgress(portToProbe, false)
     }
   }, [directEgressInfo, portMappings, handleProbeDirectEgress])
@@ -1927,7 +1927,7 @@ export const PortTableView: React.FC = () => {
             </Button>
           </div>
         ) : totalPorts === 0 ? (
-          <div className="border border-dashed border-border rounded-xl p-12 flex flex-col items-center justify-center text-center space-y-4 bg-card/30">
+          <div className="border border-dashed border-border rounded-xl p-12 flex flex-col items-center justify-center text-center space-y-4 bg-card">
             <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center">
               <Network className="w-6 h-6" />
             </div>
@@ -2178,7 +2178,11 @@ export const PortTableView: React.FC = () => {
                     </div>
                   )}
                   <div className="flex items-start justify-between gap-2 min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+                    <div
+                      className={`flex flex-wrap items-center gap-1.5 min-w-0 flex-1 ${
+                        cardState.health === 'disabled' ? 'opacity-60' : ''
+                      }`}
+                    >
                       {!isDirectCard && (
                         <button
                           type="button"
@@ -2430,7 +2434,11 @@ export const PortTableView: React.FC = () => {
 
                   {/* Middle Row: Bound Proxy Node or Direct Egress Info */}
                   {isDirectCard ? (
-                    <div className="space-y-1.5">
+                    <div
+                      className={`space-y-1.5 ${
+                        cardState.health === 'disabled' ? 'opacity-60' : ''
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-1.5 font-medium text-xs text-foreground min-w-0 flex-1">
                           <RegionFlag
@@ -2512,7 +2520,11 @@ export const PortTableView: React.FC = () => {
                       )}
                     </div>
                   ) : (
-                    <div className="space-y-1.5 relative">
+                    <div
+                      className={`space-y-1.5 relative ${
+                        cardState.health === 'disabled' ? 'opacity-60' : ''
+                      }`}
+                    >
                       {(() => {
                         const isDraggingThis = fallbackDrag?.mappingId === m.id
                         const isDropReady = Boolean(
@@ -3075,7 +3087,11 @@ export const PortTableView: React.FC = () => {
                   {/* Bottom Row: Latency Badge + Actions */}
                   <div className="pt-2 border-t border-border/50 flex flex-nowrap items-center justify-between gap-1.5 text-[11px]">
                     {/* Latency Badges Area (Clickable for Single Delay Test) */}
-                    <div className="flex flex-nowrap items-center gap-1.5 min-w-0 shrink-0">
+                    <div
+                      className={`flex flex-nowrap items-center gap-1.5 min-w-0 shrink-0 ${
+                        cardState.health === 'disabled' ? 'opacity-60' : ''
+                      }`}
+                    >
                       {isDirectCard ? (
                         <button
                           type="button"

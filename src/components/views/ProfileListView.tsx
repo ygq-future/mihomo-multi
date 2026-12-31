@@ -349,7 +349,7 @@ export const ProfileListView: React.FC = () => {
           </div>
         ) : profiles.length === 0 ? (
           /* Empty State */
-          <div className="border border-dashed border-border rounded-xl p-12 flex flex-col items-center justify-center text-center space-y-4 bg-card/30">
+          <div className="border border-dashed border-border rounded-xl p-12 flex flex-col items-center justify-center text-center space-y-4 bg-card">
             <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center">
               <Layers className="w-6 h-6" />
             </div>
@@ -387,14 +387,16 @@ export const ProfileListView: React.FC = () => {
               return (
                 <div
                   key={profile.id}
-                  className={`bg-card border border-border rounded-xl p-3.5 space-y-2.5 shadow-sm hover:border-primary/40 transition-all flex flex-col justify-between group ${
-                    profile.enabled ? '' : 'opacity-80 bg-card/70'
-                  }`}
+                  className="bg-card border border-border rounded-xl p-3.5 space-y-2.5 shadow-sm hover:border-primary/40 transition-all flex flex-col justify-between group"
                 >
                   <div className="space-y-2.5">
                     {/* Top Bar: Icon + Name + Badge */}
                     <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <div
+                        className={`flex items-center gap-2 min-w-0 flex-1 ${
+                          profile.enabled ? '' : 'opacity-60'
+                        }`}
+                      >
                         <div
                           className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                             isRemote
@@ -447,7 +449,11 @@ export const ProfileListView: React.FC = () => {
                     </div>
 
                     {/* URL / Path Preview with Quick Copy */}
-                    <div className="flex items-center justify-between gap-1.5 text-[10px] text-muted-foreground font-mono bg-background/60 border border-border/60 rounded-lg px-2 py-1">
+                    <div
+                      className={`flex items-center justify-between gap-1.5 text-[10px] text-muted-foreground font-mono bg-background/60 border border-border/60 rounded-lg px-2 py-1 ${
+                        profile.enabled ? '' : 'opacity-60'
+                      }`}
+                    >
                       <span
                         className="truncate flex-1"
                         title={profile.url || profile.filePath}
@@ -471,7 +477,11 @@ export const ProfileListView: React.FC = () => {
 
                     {/* Subscription Quota & Expiry */}
                     {stats.hasAny && (
-                      <div className="bg-background/50 border border-border/50 rounded-lg px-2.5 py-1.5 space-y-1 text-[10px]">
+                      <div
+                        className={`bg-background/50 border border-border/50 rounded-lg px-2.5 py-1.5 space-y-1 text-[10px] ${
+                          profile.enabled ? '' : 'opacity-60'
+                        }`}
+                      >
                         {stats.hasTraffic && (
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1 min-w-0">
@@ -580,7 +590,11 @@ export const ProfileListView: React.FC = () => {
                       </div>
                     )}
                     {/* Metadata Row */}
-                    <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground pt-0.5">
+                    <div
+                      className={`flex items-center justify-between gap-2 text-[10px] text-muted-foreground pt-0.5 ${
+                        profile.enabled ? '' : 'opacity-60'
+                      }`}
+                    >
                       <div className="flex items-center gap-1 shrink-0">
                         <Clock className="w-2.5 h-2.5" />
                         <span>{formatTimestamp(profile.lastUpdatedAt)}</span>

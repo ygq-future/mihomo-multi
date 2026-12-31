@@ -699,7 +699,7 @@ export const AnalyticsDashboardView: React.FC = () => {
 
       {/* KPI Overview Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="rounded-lg border border-border bg-card/80 p-3.5">
+        <div className="rounded-lg border border-border bg-card p-3.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{t('analytics.kpiNodes')}</span>
             <BarChart3 className="w-3.5 h-3.5 text-primary" />
@@ -733,7 +733,7 @@ export const AnalyticsDashboardView: React.FC = () => {
         </div>
 
         <div
-          className="rounded-lg border border-border bg-card/80 p-3.5"
+          className="rounded-lg border border-border bg-card p-3.5"
           title={t('analytics.kpiAvgScoreTooltip')}
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -753,7 +753,7 @@ export const AnalyticsDashboardView: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-lg border border-border bg-card/80 p-3.5">
+        <div className="rounded-lg border border-border bg-card p-3.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{t('analytics.kpiTimeouts')}</span>
             <Clock className="w-3.5 h-3.5 text-amber-500" />
@@ -766,7 +766,7 @@ export const AnalyticsDashboardView: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-lg border border-border bg-card/80 p-3.5">
+        <div className="rounded-lg border border-border bg-card p-3.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{t('analytics.kpiConnErrors')}</span>
             <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
@@ -779,7 +779,7 @@ export const AnalyticsDashboardView: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-lg border border-border bg-card/80 p-3.5 col-span-2 lg:col-span-1">
+        <div className="rounded-lg border border-border bg-card p-3.5 col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{t('analytics.kpiTraffic')}</span>
             <Zap className="w-3.5 h-3.5 text-blue-500" />
@@ -794,7 +794,7 @@ export const AnalyticsDashboardView: React.FC = () => {
       </div>
 
       {!dashboard || dashboard.nodes.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border bg-card/40 py-14 px-6 text-center">
+        <div className="rounded-lg border border-dashed border-border bg-card py-14 px-6 text-center">
           <Activity className="w-8 h-8 text-muted-foreground/60 mx-auto mb-2.5" />
           <p className="text-sm font-medium text-foreground">
             {t('analytics.emptyTitle')}
@@ -808,7 +808,7 @@ export const AnalyticsDashboardView: React.FC = () => {
           {/* Charts Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
             {/* Ranking Bar Chart */}
-            <div className="lg:col-span-4 rounded-lg border border-border bg-card/80 p-3.5 flex flex-col">
+            <div className="lg:col-span-4 rounded-lg border border-border bg-card p-3.5 flex flex-col">
               <div className="flex items-center justify-between gap-2 mb-2.5">
                 <span className="text-xs font-semibold text-foreground">
                   {t('analytics.rankingTitle')}
@@ -865,7 +865,7 @@ export const AnalyticsDashboardView: React.FC = () => {
             </div>
 
             {/* Selected Node 7-Dimension Radar */}
-            <div className="lg:col-span-3 rounded-lg border border-border bg-card/80 p-3.5 flex flex-col">
+            <div className="lg:col-span-3 rounded-lg border border-border bg-card p-3.5 flex flex-col">
               <div className="flex items-center justify-between gap-2 mb-1">
                 <span className="text-xs font-semibold text-foreground truncate">
                   {t('analytics.radarTitle')}
@@ -887,7 +887,7 @@ export const AnalyticsDashboardView: React.FC = () => {
             </div>
 
             {/* Timeline Chart + Selected Node Recent Events */}
-            <div className="lg:col-span-5 rounded-lg border border-border bg-card/80 p-3.5 flex flex-col">
+            <div className="lg:col-span-5 rounded-lg border border-border bg-card p-3.5 flex flex-col">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-xs font-semibold text-foreground">
                   {t('analytics.timelineTitle')}
@@ -913,7 +913,7 @@ export const AnalyticsDashboardView: React.FC = () => {
 
           {/* Selected Node Recent Anomalies Strip */}
           {selectedNode && (
-            <div className="rounded-lg border border-border bg-card/80 p-3.5">
+            <div className="rounded-lg border border-border bg-card p-3.5">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
@@ -972,7 +972,7 @@ export const AnalyticsDashboardView: React.FC = () => {
           )}
 
           {/* Full Multi-Dimensional Node Table */}
-          <div className="rounded-lg border border-border bg-card/80 overflow-hidden">
+          <div className="rounded-lg border border-border bg-card overflow-hidden">
             <div className="px-3.5 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-foreground">
@@ -1041,8 +1041,15 @@ export const AnalyticsDashboardView: React.FC = () => {
                     return (
                       <tr
                         key={node.nodeName}
+                        tabIndex={0}
                         onClick={() => setSelectedNodeName(node.nodeName)}
-                        className={`cursor-pointer transition-colors ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setSelectedNodeName(node.nodeName)
+                          }
+                        }}
+                        className={`cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/50 ${
                           isSelected ? 'bg-primary/8' : 'hover:bg-accent/40'
                         }`}
                       >

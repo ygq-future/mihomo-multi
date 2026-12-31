@@ -145,7 +145,7 @@ function resolveCardFrameClass(
 ): string {
   switch (health) {
     case 'disabled':
-      return 'bg-card border-primary/20 hover:border-primary/40 opacity-70'
+      return 'bg-card border-primary/20 hover:border-primary/40'
     case 'core_stopped':
       return 'bg-card border-border hover:border-primary/40'
     case 'error':
