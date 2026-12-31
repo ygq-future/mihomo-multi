@@ -347,7 +347,7 @@ jobs:
    - 桌面端运行中通过 `mm config set` 或 `mm lang` 修改设置时，后端分别广播 `app:config-changed` 与 `app:language-changed`，`src/App.tsx` 监听并立即调用 `fetchConfig()` / `setLocale()` 同步界面；
    - 桌面端未运行时，`mm config list|get|set` 复用 `config_fields.rs` 直接原子读写目标数据目录（`--data-dir` / `MIHOMO_MULTI_DATA_DIR`）的 `config.json`，并保护由专用命令托管的字段（如 `uwpAutoExempt`、`envProxy*`、`systemProxy*`、`tun*`、`globalRules`、`residentialProxies`）。
 4. **模块化 CLI 与动态 Schema**：
-   - `src-tauri/src/bin/mihomo_multi_cli/` 按业务域拆分（`args` / `help` / `client` / `format` / `handlers` / `lifecycle` / `port_handlers` / `res_handlers` / `rule_handlers` / `speed_handlers` / `probe_handlers` / `obs_handlers` / `settings_handlers` / `schema` / `main`）；
+   - `src-tauri/src/bin/mihomo-multi-cli/` 按业务域拆分（`args` / `help` / `client` / `format` / `handlers` / `lifecycle` / `port_handlers` / `res_handlers` / `rule_handlers` / `speed_handlers` / `probe_handlers` / `obs_handlers` / `settings_handlers` / `schema` / `main`）；
    - `mm schema` 直接遍历 `clap::Command`（经 `localize_command` 本地化后）动态导出全部层级命令、别名、参数约束与示例，确保文档与真实实现永不漂移。
 
 ---
