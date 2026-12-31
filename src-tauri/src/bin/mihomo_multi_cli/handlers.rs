@@ -56,7 +56,7 @@ pub fn detect_current_shell() -> &'static str {
     }
 }
 
-fn pad_kv_label(label: &str, palette: Palette) -> String {
+pub fn pad_kv_label(label: &str, palette: Palette) -> String {
     let width: usize = label.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
     let pad = 16usize.saturating_sub(width);
     palette.dim(&format!("{label}{}", " ".repeat(pad)))
@@ -634,6 +634,9 @@ pub fn run_ctl_command(
                 }
             }
         }
+        Commands::Port { action } => {
+            crate::port_handlers::handle_port_command(action, client, cli.json, lang, palette)?;
+        }
         Commands::List => {
             let data = client.get("/v1/ports")?;
             if cli.json {
@@ -1141,6 +1144,43 @@ pub fn run_ctl_command(
                             palette.dim(&format!("Port {port} [backup]")),
                             palette.bold_cyan(&node)
                         );
+                    }
+                }
+            }
+            Some(TestAction::Ports {
+                url,
+                timeout,
+                concurrency,
+            }) => {
+                let data = client.post(
+                    "/v1/test/ports",
+                    &json!({
+                        "url": url,
+                        "timeoutMs": timeout,
+                        "concurrency": concurrency
+                    }),
+                    Duration::from_secs(90),
+                )?;
+                if cli.json {
+                    print_json(&data);
+                } else {
+                    let items = data.as_array().cloned().unwrap_or_default();
+                    if items.is_empty() {
+                        println!(
+                            "{}",
+                            palette.yellow(lang.tr("暂无可测速的已启用端口。", "No enabled ports to test."))
+                        );
+                    } else {
+                        let rows: Vec<Vec<String>> = items
+                            .iter()
+                            .map(|r| {
+                                let name = clean_node_name(r["name"].as_str().unwrap_or("-"));
+                                let delay = palette.delay_badge(r["latency"].as_u64(), "timeout");
+                                let err = r["error"].as_str().unwrap_or("-");
+                                vec![name, delay, err.to_string()]
+                            })
+                            .collect();
+                        print_table(&["NODE", "DELAY", "ERROR"], &rows, palette);
                     }
                 }
             }

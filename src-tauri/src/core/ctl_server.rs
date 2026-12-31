@@ -142,22 +142,22 @@ pub async fn start_ctl_server(state: AppState) -> std::io::Result<CtlServerHandl
     })
 }
 
-struct HttpRequest {
-    method: String,
-    path: String,
-    query: HashMap<String, String>,
-    headers: HashMap<String, String>,
-    body: Vec<u8>,
+pub(crate) struct HttpRequest {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) query: HashMap<String, String>,
+    pub(crate) headers: HashMap<String, String>,
+    pub(crate) body: Vec<u8>,
 }
 
-struct HttpResponse {
-    status: u16,
-    reason: &'static str,
-    body: String,
+pub(crate) struct HttpResponse {
+    pub(crate) status: u16,
+    pub(crate) reason: &'static str,
+    pub(crate) body: String,
 }
 
 impl HttpResponse {
-    fn ok<T: Serialize>(data: &T) -> Self {
+    pub(crate) fn ok<T: Serialize>(data: &T) -> Self {
         let body = serde_json::to_string(&serde_json::json!({ "ok": true, "data": data }))
             .unwrap_or_else(|_| "{\"ok\":true}".to_string());
         Self {
@@ -167,7 +167,7 @@ impl HttpResponse {
         }
     }
 
-    fn err(status: u16, reason: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn err(status: u16, reason: &'static str, message: impl Into<String>) -> Self {
         let body = serde_json::to_string(&serde_json::json!({
             "ok": false,
             "error": message.into(),
@@ -327,7 +327,7 @@ async fn handle_connection(mut stream: TcpStream, state: AppState, expected_toke
     write_http_response(&mut stream, &resp).await;
 }
 
-fn parse_json_body<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, HttpResponse> {
+pub(crate) fn parse_json_body<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, HttpResponse> {
     if body.is_empty() {
         return serde_json::from_str("{}")
             .map_err(|e| HttpResponse::err(400, "Bad Request", format!("invalid JSON body: {e}")));
@@ -335,7 +335,7 @@ fn parse_json_body<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, HttpR
     serde_json::from_slice(body).map_err(|e| HttpResponse::err(400, "Bad Request", format!("invalid JSON body: {e}")))
 }
 
-fn refresh_tray_if_available(state: &AppState) {
+pub(crate) fn refresh_tray_if_available(state: &AppState) {
     use tauri::Emitter;
     if let Some(app) = state.app_handle.read().clone() {
         crate::tray::update_tray_menu(&app);
@@ -410,6 +410,14 @@ struct PortListItem {
     is_system_proxy: bool,
     is_tun: bool,
     is_env_proxy: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fallback_profile_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    residential_proxy_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drift_status: Option<crate::models::DriftStatus>,
 }
 
 #[derive(Serialize)]
@@ -508,6 +516,21 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("GET", "/v1/info") => handle_info(state),
         ("POST", "/v1/restart-admin") => handle_restart_admin(state).await,
         ("GET", "/v1/ports") => handle_list_ports(state),
+        ("GET", "/v1/ports/show") => crate::core::ctl_ports::handle_show_port(req, state),
+        ("POST", "/v1/ports/add") => crate::core::ctl_ports::handle_add_port(req, state).await,
+        ("POST", "/v1/ports/edit") => crate::core::ctl_ports::handle_edit_port(req, state).await,
+        ("POST", "/v1/ports/rm") => crate::core::ctl_ports::handle_remove_port(req, state).await,
+        ("POST", "/v1/ports/fallback") => crate::core::ctl_ports::handle_port_fallback(req, state).await,
+        ("POST", "/v1/ports/auto-heal") => crate::core::ctl_ports::handle_port_auto_heal(req, state),
+        ("POST", "/v1/ports/swap-fallback") => crate::core::ctl_ports::handle_swap_port_fallback(req, state).await,
+        ("POST", "/v1/ports/swap") => crate::core::ctl_ports::handle_swap_ports(req, state).await,
+        ("GET", "/v1/ports/check") => crate::core::ctl_ports::handle_check_port(req, state),
+        ("GET", "/v1/ports/next") => crate::core::ctl_ports::handle_next_port(req, state),
+        ("GET", "/v1/ports/occupied") => crate::core::ctl_ports::handle_occupied_ports(state),
+        ("GET", "/v1/ports/drift") => crate::core::ctl_ports::handle_port_drift(state),
+        ("GET", "/v1/ports/fallback-status") => crate::core::ctl_ports::handle_port_fallback_status(state).await,
+        ("GET", "/v1/ports/history") => crate::core::ctl_ports::handle_port_history(req, state).await,
+        ("POST", "/v1/ports/history/clear") => crate::core::ctl_ports::handle_clear_port_history(req, state),
         ("GET", "/v1/subs") => handle_list_subs(state),
         ("GET", "/v1/subs/show") => handle_show_sub(req, state),
         ("POST", "/v1/subs/add-remote") => handle_add_remote_sub(req, state).await,
@@ -523,6 +546,7 @@ async fn dispatch_request(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("POST", "/v1/test/node") => handle_test_node(req, state).await,
         ("POST", "/v1/test/sub") => handle_test_sub(req, state).await,
         ("POST", "/v1/test/port") => handle_test_port(req, state).await,
+        ("POST", "/v1/test/ports") => crate::core::ctl_ports::handle_test_ports(req, state).await,
         ("GET", "/v1/sysproxy") => HttpResponse::ok(&state.build_system_proxy_status()),
         ("POST", "/v1/sysproxy") => handle_set_sysproxy(req, state).await,
         ("GET", "/v1/tun") => HttpResponse::ok(&state.build_tun_status()),
@@ -773,18 +797,44 @@ fn handle_list_ports(state: &AppState) -> HttpResponse {
     let sysproxy = state.build_system_proxy_status();
     let tun = state.build_tun_status();
     let env_proxy = state.build_env_proxy_status();
+    let profiles: HashMap<String, String> = state
+        .profile_manager
+        .get_profiles()
+        .into_iter()
+        .map(|p| (p.id, p.name))
+        .collect();
+    let residential_proxies = state.config.read().residential_proxies.clone();
+    let drift_map: HashMap<String, crate::models::DriftStatus> =
+        crate::core::drift_guard::DriftGuard::check_all(&mappings, &state.profile_manager, &residential_proxies)
+            .into_iter()
+            .map(|r| (r.mapping_id, r.status))
+            .collect();
 
     let mut items: Vec<PortListItem> = mappings
         .into_iter()
         .map(|mapping| {
             let delay = delays.get(&mapping.node_name).copied().flatten().or(mapping.latency);
             let port = mapping.port;
+            let profile_name = profiles.get(&mapping.profile_id).cloned();
+            let fallback_profile_name = mapping
+                .fallback_profile_id
+                .as_deref()
+                .and_then(|id| profiles.get(id).cloned());
+            let residential_proxy_name = mapping
+                .residential_proxy_id
+                .as_deref()
+                .and_then(|id| residential_proxies.iter().find(|p| p.id == id).map(|p| p.name.clone()));
+            let drift_status = drift_map.get(&mapping.id).copied();
             PortListItem {
                 mapping,
                 delay,
                 is_system_proxy: sysproxy.enabled && sysproxy.port == Some(port),
                 is_tun: tun.enabled && tun.port == Some(port),
                 is_env_proxy: env_proxy.enabled && env_proxy.port == Some(port),
+                profile_name,
+                fallback_profile_name,
+                residential_proxy_name,
+                drift_status,
             }
         })
         .collect();
@@ -883,7 +933,10 @@ fn resolve_profile<'a>(profiles: &'a [ProfileItem], target: &str) -> Option<&'a 
     None
 }
 
-fn resolve_profile_or_404<'a>(profiles: &'a [ProfileItem], target: &str) -> Result<&'a ProfileItem, HttpResponse> {
+pub(crate) fn resolve_profile_or_404<'a>(
+    profiles: &'a [ProfileItem],
+    target: &str,
+) -> Result<&'a ProfileItem, HttpResponse> {
     resolve_profile(profiles, target).ok_or_else(|| {
         HttpResponse::err(
             404,
@@ -1890,6 +1943,165 @@ mod tests {
         assert!(rm_resp.contains("\"deleted\":true"));
         let rm_404 = send_raw(port, &post("/v1/subs/rm", r#"{"target":"LocalRenamed"}"#)).await;
         assert!(rm_404.starts_with("HTTP/1.1 404 Not Found"));
+
+        handle.shutdown();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn ctl_server_port_crud_and_diagnostics() {
+        let temp_dir = std::env::temp_dir().join(format!("mhm-ctl-port-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let yaml_path = temp_dir.join("nodes.yaml");
+        std::fs::write(
+            &yaml_path,
+            "proxies:\n  - name: P1\n    type: ss\n    server: 127.0.0.1\n    port: 8388\n    cipher: aes-128-gcm\n    password: demo\n  - name: P2\n    type: ss\n    server: 127.0.0.1\n    port: 8389\n    cipher: aes-128-gcm\n    password: demo\n",
+        )
+        .expect("write nodes yaml");
+
+        let state = AppState::new(temp_dir.clone());
+        let mut handle = start_ctl_server(state).await.expect("start ctl server");
+        let ctl_port = handle.info.port;
+        let token = handle.info.token.clone();
+
+        let post = |path: &str, body: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        let get =
+            |path: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n");
+
+        // Fixed direct port cannot be deleted
+        let direct_port = crate::models::DEFAULT_DIRECT_PORT;
+        let rm_direct = send_raw(ctl_port, &post("/v1/ports/rm", &format!(r#"{{"port":{direct_port}}}"#))).await;
+        assert!(rm_direct.starts_with("HTTP/1.1 400 Bad Request"));
+
+        // Find next available port and add a local subscription
+        let next_resp = send_raw(ctl_port, &get("/v1/ports/next?from=19500")).await;
+        assert!(next_resp.starts_with("HTTP/1.1 200 OK"));
+        let next_body = next_resp.split_once("\r\n\r\n").expect("http split").1;
+        let next_json: serde_json::Value = serde_json::from_str(next_body).expect("parse next");
+        let test_port = next_json["data"]["port"].as_u64().expect("next port") as u16;
+
+        let check_resp = send_raw(ctl_port, &get(&format!("/v1/ports/check?port={test_port}"))).await;
+        assert!(check_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(check_resp.contains("\"available\":true"));
+
+        let add_sub = serde_json::json!({
+            "name": "PortTestSub",
+            "filePath": yaml_path.to_string_lossy().to_string(),
+        })
+        .to_string();
+        assert!(
+            send_raw(ctl_port, &post("/v1/subs/add-local", &add_sub))
+                .await
+                .starts_with("HTTP/1.1 200 OK")
+        );
+
+        // Primary == fallback rejected
+        let same_fb = serde_json::json!({
+            "port": test_port,
+            "sub": "PortTestSub",
+            "node": "P1",
+            "fallbackNode": "P1",
+            "enabled": false,
+        })
+        .to_string();
+        assert!(
+            send_raw(ctl_port, &post("/v1/ports/add", &same_fb))
+                .await
+                .starts_with("HTTP/1.1 400 Bad Request")
+        );
+
+        // Add port with P1 primary + P2 fallback
+        let add_port = serde_json::json!({
+            "port": test_port,
+            "sub": "PortTestSub",
+            "node": "P1",
+            "fallbackNode": "P2",
+            "description": "smoke",
+            "enabled": false,
+        })
+        .to_string();
+        let added = send_raw(ctl_port, &post("/v1/ports/add", &add_port)).await;
+        assert!(added.starts_with("HTTP/1.1 200 OK"), "added: {added}");
+
+        // Show, edit, auto-heal, fallback, swap-fallback, drift, occupied, history, rm
+        let show = send_raw(ctl_port, &get(&format!("/v1/ports/show?port={test_port}"))).await;
+        assert!(show.starts_with("HTTP/1.1 200 OK"));
+        assert!(show.contains("\"PortTestSub\""));
+
+        let edit = send_raw(
+            ctl_port,
+            &post(
+                "/v1/ports/edit",
+                &format!(r#"{{"port":{test_port},"description":"edited"}}"#),
+            ),
+        )
+        .await;
+        assert!(edit.starts_with("HTTP/1.1 200 OK"));
+        assert!(edit.contains("\"edited\""));
+
+        let heal = send_raw(
+            ctl_port,
+            &post(
+                "/v1/ports/auto-heal",
+                &format!(r#"{{"port":{test_port},"enabled":true}}"#),
+            ),
+        )
+        .await;
+        assert!(heal.starts_with("HTTP/1.1 200 OK"));
+        assert!(heal.contains("\"autoHeal\":true"));
+
+        let fb = send_raw(
+            ctl_port,
+            &post(
+                "/v1/ports/fallback",
+                &format!(r#"{{"port":{test_port},"mode":"manual"}}"#),
+            ),
+        )
+        .await;
+        assert!(fb.starts_with("HTTP/1.1 200 OK"));
+        assert!(fb.contains("\"manualFallback\":true"));
+
+        let swap_fb = send_raw(
+            ctl_port,
+            &post("/v1/ports/swap-fallback", &format!(r#"{{"port":{test_port}}}"#)),
+        )
+        .await;
+        assert!(swap_fb.starts_with("HTTP/1.1 200 OK"));
+        assert!(swap_fb.contains("\"nodeName\":\"P2\""));
+
+        assert!(
+            send_raw(ctl_port, &get("/v1/ports/drift"))
+                .await
+                .starts_with("HTTP/1.1 200 OK")
+        );
+        assert!(
+            send_raw(ctl_port, &get("/v1/ports/occupied"))
+                .await
+                .starts_with("HTTP/1.1 200 OK")
+        );
+        assert!(
+            send_raw(ctl_port, &get(&format!("/v1/ports/history?port={test_port}")))
+                .await
+                .starts_with("HTTP/1.1 200 OK")
+        );
+        assert!(
+            send_raw(
+                ctl_port,
+                &post("/v1/ports/history/clear", &format!(r#"{{"port":{test_port}}}"#))
+            )
+            .await
+            .starts_with("HTTP/1.1 200 OK")
+        );
+
+        let rm = send_raw(ctl_port, &post("/v1/ports/rm", &format!(r#"{{"port":{test_port}}}"#))).await;
+        assert!(rm.starts_with("HTTP/1.1 200 OK"));
+        let show_404 = send_raw(ctl_port, &get(&format!("/v1/ports/show?port={test_port}"))).await;
+        assert!(show_404.starts_with("HTTP/1.1 404 Not Found"));
 
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&temp_dir);

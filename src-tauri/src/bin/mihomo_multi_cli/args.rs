@@ -84,6 +84,15 @@ pub enum Commands {
     #[command(after_help = "Examples:\n  mm restart-admin\n  mm restart-admin --json")]
     RestartAdmin,
 
+    /// Manage port listeners (CRUD, failover, auto-heal, swap, drift, history)
+    #[command(
+        after_help = "Examples:\n  mm port list\n  mm port show 17890\n  mm port next\n  mm port add 17899 --sub MySub --node HK-01 --desc \"Profile A\"\n  mm port auto-heal 17890 on\n  mm port drift"
+    )]
+    Port {
+        #[command(subcommand)]
+        action: PortAction,
+    },
+
     /// List all configured port listeners
     #[command(visible_alias = "ls")]
     List,
@@ -224,6 +233,188 @@ pub enum NetAction {
 
     /// Actively re-probe host network connectivity now
     Check,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PortAction {
+    /// List all configured port listeners with primary, fallback, delay, and flags
+    #[command(visible_alias = "ls")]
+    List,
+
+    /// Show detailed configuration and drift status for a single port listener
+    Show {
+        /// Listening port number
+        port: u16,
+    },
+
+    /// Add a new port listener bound 1:1 to a proxy node
+    #[command(
+        after_help = "Examples:\n  mm port add 17899 --sub Work --node HK-01\n  mm port add 17899 --sub Work --node HK-01 --fallback-node JP-01 --auto-heal"
+    )]
+    Add {
+        /// Listening port number (1-65535)
+        port: u16,
+        /// Inbound protocol: mixed, http, socks5
+        #[arg(long, default_value = "mixed")]
+        protocol: String,
+        /// Primary subscription name or ID
+        #[arg(long)]
+        sub: String,
+        /// Primary proxy node name
+        #[arg(long)]
+        node: String,
+        /// Optional fallback subscription name or ID (defaults to --sub)
+        #[arg(long)]
+        fallback_sub: Option<String>,
+        /// Optional fallback proxy node name
+        #[arg(long)]
+        fallback_node: Option<String>,
+        /// Optional description / label
+        #[arg(long)]
+        desc: Option<String>,
+        /// Create listener in disabled state
+        #[arg(long)]
+        disabled: bool,
+        /// Disable CN bypass rules on this listener
+        #[arg(long)]
+        no_bypass_cn: bool,
+        /// Enable auto-heal node recovery
+        #[arg(long)]
+        auto_heal: bool,
+        /// Lock traffic to fallback node manually
+        #[arg(long)]
+        manual_fallback: bool,
+    },
+
+    /// Edit an existing port listener (supports editing fixed-direct port/protocol/desc)
+    #[command(
+        after_help = "Examples:\n  mm port edit 17899 --desc \"Updated\"\n  mm port edit 17899 --new-port 17900 --protocol http\n  mm port edit 17899 --clear-fallback"
+    )]
+    Edit {
+        /// Current listening port number
+        port: u16,
+        /// Change listening port number
+        #[arg(long)]
+        new_port: Option<u16>,
+        /// Inbound protocol: mixed, http, socks5
+        #[arg(long)]
+        protocol: Option<String>,
+        /// New primary subscription name or ID
+        #[arg(long)]
+        sub: Option<String>,
+        /// New primary proxy node name
+        #[arg(long)]
+        node: Option<String>,
+        /// New fallback subscription name or ID
+        #[arg(long)]
+        fallback_sub: Option<String>,
+        /// New fallback proxy node name
+        #[arg(long)]
+        fallback_node: Option<String>,
+        /// Remove fallback node configuration
+        #[arg(long, conflicts_with_all = ["fallback_sub", "fallback_node"])]
+        clear_fallback: bool,
+        /// New description / label
+        #[arg(long, conflicts_with = "clear_desc")]
+        desc: Option<String>,
+        /// Clear description / label
+        #[arg(long, conflicts_with = "desc")]
+        clear_desc: bool,
+        /// Enable listener
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+        /// Disable listener
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
+        /// Set CN bypass (true/false)
+        #[arg(long)]
+        bypass_cn: Option<bool>,
+        /// Set auto-heal (true/false)
+        #[arg(long)]
+        auto_heal: Option<bool>,
+        /// Set manual fallback lock (true/false)
+        #[arg(long)]
+        manual_fallback: Option<bool>,
+    },
+
+    /// Delete a port listener (cannot delete fixed-direct listener)
+    #[command(visible_alias = "delete")]
+    Rm {
+        /// Listening port number
+        port: u16,
+    },
+
+    /// Enable a port listener and hot-reload
+    Enable {
+        /// Listening port number
+        port: u16,
+    },
+
+    /// Disable a port listener and hot-reload
+    Disable {
+        /// Listening port number
+        port: u16,
+    },
+
+    /// Switch failover mode between auto and manual lock
+    Fallback {
+        /// Listening port number
+        port: u16,
+        /// Failover mode: auto or manual
+        mode: String,
+    },
+
+    /// Toggle auto-heal node recovery (on/off)
+    AutoHeal {
+        /// Listening port number
+        port: u16,
+        /// Switch value: on or off
+        state: String,
+    },
+
+    /// Swap primary and fallback nodes on a port listener
+    SwapFallback {
+        /// Listening port number
+        port: u16,
+    },
+
+    /// Swap listener port numbers between two mappings
+    Swap {
+        /// First listening port number
+        port_a: u16,
+        /// Second listening port number
+        port_b: u16,
+    },
+
+    /// Check whether a local port is available for binding
+    Check {
+        /// Port number to probe
+        port: u16,
+    },
+
+    /// Suggest the next available listening port
+    Next {
+        /// Optional starting port number
+        #[arg(long)]
+        from: Option<u16>,
+    },
+
+    /// List ports currently flagged as occupied
+    Occupied,
+
+    /// Show configuration drift reports across all port listeners
+    Drift,
+
+    /// Show live primary/fallback routing status for failover-configured ports
+    FallbackStatus,
+
+    /// View or clear process usage history for a port (pass "clear" to wipe)
+    History {
+        /// Listening port number
+        port: u16,
+        /// Optional action: "clear" to remove recorded process history
+        action: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -398,6 +589,19 @@ pub enum TestAction {
         /// Timeout in milliseconds
         #[arg(long)]
         timeout: Option<u32>,
+    },
+
+    /// Batch-test latency of all enabled port listeners
+    Ports {
+        /// Custom test URL
+        #[arg(long)]
+        url: Option<String>,
+        /// Timeout in milliseconds
+        #[arg(long)]
+        timeout: Option<u32>,
+        /// Max concurrent probes
+        #[arg(long)]
+        concurrency: Option<usize>,
     },
 }
 

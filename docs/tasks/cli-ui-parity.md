@@ -110,7 +110,7 @@ Blocked by: Slice 01
 
 ## Slice 04: 端口监听完整 CRUD、容灾控制与诊断（`port` + `test ports`）
 
-Status: pending
+Status: done
 Blocked by: Slice 01
 
 ### What to build
@@ -133,14 +133,14 @@ Blocked by: Slice 01
 
 ### Acceptance Criteria
 
-- [ ] 遵守仓库红线：保存或启用端口前强制执行 `TcpListener::bind` 冲突探测，冲突返回友好错误；热重载优先通过 Mihomo REST API 执行，不无故重启内核
-- [ ] 禁止删除固定直连端口 `fixed-direct`；停用/删除绑定了系统代理、TUN 或 env 的端口时无条件联动清理对应接管状态
-- [ ] `mm port list` 与 `mm port show <port>` 清晰展示备注、协议、主节点/订阅、备用节点/订阅、链式出口标识、绕过大陆、自愈、手动锁定、规则数量与漂移状态
-- [ ] `mm port add/edit` 完整校验订阅与节点存在性、主备不得冲突、端口范围合法性
-- [ ] `mm port drift`、`check`、`next`、`occupied`、`history [clear]`、`test ports` 均支持 `--json` 与清晰表格输出
-- [ ] 全部子命令具备完整中英 `--help`（含常用参数示例）
-- [ ] 单元测试 + `ctl_server` 路由测试通过
-- [ ] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑「`port next` → `port check` → `port add` → `port show` → `port edit` → `port auto-heal` → `port drift` → `port history` → `test ports` → `port rm`」闭环并清理测试端口
+- [x] 遵守仓库红线：保存或启用端口前强制执行 `TcpListener::bind` 冲突探测，冲突返回友好错误；热重载优先通过 Mihomo REST API 执行，不无故重启内核
+- [x] 禁止删除固定直连端口 `fixed-direct`；停用/删除绑定了系统代理、TUN 或 env 的端口时无条件联动清理对应接管状态
+- [x] `mm port list` 与 `mm port show <port>` 清晰展示备注、协议、主节点/订阅、备用节点/订阅、链式出口标识、绕过大陆、自愈、手动锁定、规则数量与漂移状态
+- [x] `mm port add/edit` 完整校验订阅与节点存在性、主备不得冲突、端口范围合法性
+- [x] `mm port drift`、`check`、`next`、`occupied`、`history [clear]`、`test ports` 均支持 `--json` 与清晰表格输出
+- [x] 全部子命令具备完整中英 `--help`（含常用参数示例）
+- [x] 单元测试 + `ctl_server` 路由测试通过
+- [x] 执行 `pnpm dev:cli` 后，用 `mm-dev` 实跑「`port next` → `port check` → `port add` → `port show` → `port edit` → `port auto-heal` → `port drift` → `port history` → `test ports` → `port rm`」闭环并清理测试端口
 
 ---
 

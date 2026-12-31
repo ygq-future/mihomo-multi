@@ -703,6 +703,16 @@ pub async fn test_all_port_mappings_delay(
     concurrency: Option<usize>,
     state: State<'_, AppState>,
 ) -> Result<Vec<NodeLatencyResult>, CommandError> {
+    test_all_port_mappings_delay_shared(Some(&app), state.inner(), test_url.as_deref(), timeout_ms, concurrency).await
+}
+
+pub(crate) async fn test_all_port_mappings_delay_shared(
+    app: Option<&AppHandle>,
+    state: &AppState,
+    test_url: Option<&str>,
+    timeout_ms: Option<u32>,
+    concurrency: Option<usize>,
+) -> Result<Vec<NodeLatencyResult>, CommandError> {
     let status = state.engine.get_status();
     if !status.running {
         return Err(CommandError::core_not_running(
@@ -711,7 +721,7 @@ pub async fn test_all_port_mappings_delay(
         ));
     }
 
-    ensure_system_network_online(&state).await?;
+    ensure_system_network_online(state).await?;
 
     let mappings = state.port_router.get_port_mappings();
     if mappings.is_empty() {
@@ -725,7 +735,7 @@ pub async fn test_all_port_mappings_delay(
         let cfg = state.config.read();
         (cfg.test_url.clone(), cfg.timeout_ms)
     };
-    let actual_url = test_url.as_deref().unwrap_or(&default_url);
+    let actual_url = test_url.unwrap_or(&default_url);
     let actual_timeout = timeout_ms.unwrap_or(default_timeout);
 
     struct AutoFbGroupTarget {
@@ -878,7 +888,9 @@ pub async fn test_all_port_mappings_delay(
         });
     }
 
-    crate::tray::update_tray_menu(&app);
+    if let Some(handle) = app {
+        crate::tray::update_tray_menu(handle);
+    }
     Ok(results)
 }
 
@@ -1004,6 +1016,13 @@ async fn resolve_system_online(
 pub async fn get_port_fallback_statuses(
     app: AppHandle,
     state: State<'_, AppState>,
+) -> Result<Vec<PortFallbackStatus>, String> {
+    get_port_fallback_statuses_shared(Some(&app), state.inner()).await
+}
+
+pub(crate) async fn get_port_fallback_statuses_shared(
+    app: Option<&AppHandle>,
+    state: &AppState,
 ) -> Result<Vec<PortFallbackStatus>, String> {
     let status = state.engine.get_status();
     if !status.running {
@@ -1252,7 +1271,9 @@ pub async fn get_port_fallback_statuses(
             .set_latencies_batch_throttled(&latency_updates, FALLBACK_LATENCY_PERSIST_INTERVAL);
     }
 
-    crate::tray::update_tray_menu_with_fallback_statuses(&app, statuses.clone());
+    if let Some(handle) = app {
+        crate::tray::update_tray_menu_with_fallback_statuses(handle, statuses.clone());
+    }
     Ok(statuses)
 }
 

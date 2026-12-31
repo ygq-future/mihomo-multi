@@ -4,6 +4,7 @@ mod format;
 mod handlers;
 mod help;
 mod lifecycle;
+mod port_handlers;
 
 use args::{Cli, Commands};
 use clap::{CommandFactory, FromArgMatches};
@@ -884,6 +885,122 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .contains("检查")
+        );
+    }
+
+    #[test]
+    fn parses_slice_04_port_and_test_ports_commands() {
+        use args::PortAction;
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "port", "list"]).expect("port list").command,
+            Commands::Port {
+                action: PortAction::List
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "mm",
+                "port",
+                "add",
+                "17899",
+                "--sub",
+                "Work",
+                "--node",
+                "HK-01",
+                "--auto-heal"
+            ])
+            .expect("port add")
+            .command,
+            Commands::Port {
+                action: PortAction::Add {
+                    port: 17899,
+                    auto_heal: true,
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "port", "swap", "17890", "17891"])
+                .expect("port swap")
+                .command,
+            Commands::Port {
+                action: PortAction::Swap {
+                    port_a: 17890,
+                    port_b: 17891
+                }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "port", "history", "17890", "clear"])
+                .expect("port history clear")
+                .command,
+            Commands::Port {
+                action: PortAction::History { port: 17890, .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["mm", "test", "ports", "--concurrency", "4"])
+                .expect("test ports")
+                .command,
+            Commands::Test {
+                action: Some(TestAction::Ports {
+                    concurrency: Some(4),
+                    ..
+                }),
+                ..
+            }
+        ));
+
+        let plain = Palette::with_enabled(false);
+        let detail = json!({
+            "mapping": {
+                "id": "m1",
+                "port": 17890,
+                "protocol": "mixed",
+                "nodeName": "HK-01",
+                "fallbackNodeName": "JP-01",
+                "enabled": true,
+                "bypassCn": true,
+                "autoHeal": true,
+                "manualFallback": false,
+                "rules": [{ "id": "r1" }]
+            },
+            "delay": 45,
+            "isSystemProxy": true,
+            "isTun": false,
+            "isEnvProxy": false,
+            "profileName": "Work",
+            "fallbackProfileName": "Backup",
+            "driftReport": { "status": "healthy" }
+        });
+        let detail_out = port_handlers::render_port_detail_lines(&detail, Lang::Zh, plain).join("\n");
+        assert!(detail_out.contains("Port 17890"));
+        assert!(detail_out.contains("HK-01"));
+        assert!(detail_out.contains("JP-01"));
+        assert!(detail_out.contains("45ms"));
+        assert!(detail_out.contains("系统代理"));
+        assert!(detail_out.contains("healthy"));
+
+        let cmd = localize_command(Cli::command(), Lang::Zh);
+        let port_cmd = cmd.find_subcommand("port").expect("port cmd");
+        assert!(
+            port_cmd
+                .find_subcommand("drift")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("漂移")
+        );
+        let test_cmd = cmd.find_subcommand("test").expect("test cmd");
+        assert!(
+            test_cmd
+                .find_subcommand("ports")
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+                .contains("批量")
         );
     }
 }
