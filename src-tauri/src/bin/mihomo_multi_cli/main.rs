@@ -18,7 +18,7 @@ use clap::{CommandFactory, FromArgMatches};
 use client::CtlClient;
 use format::{Palette, enable_windows_ansi, print_json};
 use handlers::{detect_current_shell, render_init_script, run_ctl_command};
-use help::{detect_lang, localize_command, pre_scan_arg};
+use help::{Lang, detect_lang, localize_command, pre_scan_arg, try_handle_localized_help};
 use lifecycle::{run_nsis_install, run_nsis_uninstall, run_start, run_stop, run_update};
 use serde_json::json;
 use std::path::PathBuf;
@@ -85,7 +85,20 @@ fn main() -> ExitCode {
     let pre_data_dir = pre_scan_arg("--data-dir").map(PathBuf::from);
     let pre_no_color = std::env::args().skip(1).any(|a| a == "--no-color");
     let lang = detect_lang(pre_lang.as_deref(), pre_data_dir.as_deref());
-    let matches = localize_command(Cli::command(), lang).get_matches();
+    let localized_cmd = localize_command(Cli::command(), lang);
+    let matches = localized_cmd.clone().get_matches();
+    let err_palette = Palette::for_stderr(pre_no_color);
+    if lang == Lang::Zh
+        && let Some(result) = try_handle_localized_help(&matches, &localized_cmd)
+    {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("{} {err}", err_palette.bold_red("error:"));
+                ExitCode::FAILURE
+            }
+        };
+    }
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     let err_palette = Palette::for_stderr(cli.no_color || pre_no_color);
     match run(cli) {
@@ -1508,5 +1521,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn localizes_builtin_help_and_version_items_in_zh() {
+        let mut cmd = localize_command(Cli::command(), Lang::Zh);
+        let root_help = cmd.render_long_help().to_string();
+        assert!(root_help.contains("显示本帮助信息或指定子命令的帮助"), "{root_help}");
+        assert!(root_help.contains("显示帮助信息"), "{root_help}");
+        assert!(root_help.contains("显示版本信息"), "{root_help}");
+        assert!(!root_help.contains("Print this message"));
+        assert!(!root_help.contains("Print help"));
+        assert!(!root_help.contains("Print version"));
+
+        let mut port_cmd = cmd.find_subcommand("port").expect("port").clone();
+        let port_help = port_cmd.render_long_help().to_string();
+        assert!(port_help.contains("显示本帮助信息或指定子命令的帮助"), "{port_help}");
+        assert!(!port_help.contains("Print this message"));
+        assert!(!port_help.contains("Print help"));
     }
 }

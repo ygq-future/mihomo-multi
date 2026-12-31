@@ -79,12 +79,86 @@ pub fn pre_scan_arg(flag: &str) -> Option<String> {
     None
 }
 
+const ZH_HELP_FLAG: &str = "显示帮助信息";
+const ZH_VERSION_FLAG: &str = "显示版本信息";
+const ZH_HELP_SUBCMD: &str = "显示本帮助信息或指定子命令的帮助";
+
+fn make_zh_help_subcommand() -> clap::Command {
+    clap::Command::new("help")
+        .about(ZH_HELP_SUBCMD)
+        .arg(clap::Arg::new("command").value_name("COMMAND").num_args(0..))
+}
+
+fn disable_builtin_help_recursive(mut cmd: clap::Command) -> clap::Command {
+    let has_subcommands = cmd.has_subcommands();
+    let names: Vec<String> = cmd.get_subcommands().map(|s| s.get_name().to_string()).collect();
+    for name in names {
+        if name == "help" {
+            continue;
+        }
+        cmd = cmd.mut_subcommand(&name, disable_builtin_help_recursive);
+    }
+    cmd = cmd.disable_help_flag(true).disable_help_subcommand(true);
+    if has_subcommands {
+        cmd = cmd.subcommand(make_zh_help_subcommand());
+    }
+    cmd
+}
+
+/// Resolves `mm help [subcommand...]` / `mm <group> help [subcommand...]` against the localized
+/// command tree when Chinese built-in help overrides are active.
+pub fn try_handle_localized_help(matches: &clap::ArgMatches, root_cmd: &clap::Command) -> Option<Result<(), String>> {
+    let mut current_cmd = root_cmd;
+    let mut current_matches = matches;
+    while let Some((sub_name, sub_matches)) = current_matches.subcommand() {
+        if sub_name == "help" {
+            let mut target = current_cmd.clone();
+            if let Some(parts) = sub_matches.get_many::<String>("command") {
+                for part in parts {
+                    let Some(next) = target
+                        .get_subcommands()
+                        .find(|s| s.get_name() == part.as_str() || s.get_all_aliases().any(|a| a == part.as_str()))
+                        .cloned()
+                    else {
+                        return Some(Err(format!("未知子命令: {part}")));
+                    };
+                    target = next;
+                }
+            }
+            let mut stdout = std::io::stdout();
+            let _ = target.write_help(&mut stdout);
+            let _ = std::io::Write::write_all(&mut stdout, b"\n");
+            return Some(Ok(()));
+        }
+        let next_cmd = current_cmd.get_subcommands().find(|s| s.get_name() == sub_name)?;
+        current_cmd = next_cmd;
+        current_matches = sub_matches;
+    }
+    None
+}
+
 pub fn localize_command(mut cmd: clap::Command, lang: Lang) -> clap::Command {
     if lang == Lang::En {
         return cmd;
     }
-    cmd = cmd
+    cmd = disable_builtin_help_recursive(cmd)
+        .disable_version_flag(true)
         .about("Mihomo Multi 桌面端外部命令行控制工具")
+        .arg(
+            clap::Arg::new("help")
+                .short('h')
+                .long("help")
+                .action(clap::ArgAction::Help)
+                .global(true)
+                .help(ZH_HELP_FLAG),
+        )
+        .arg(
+            clap::Arg::new("version")
+                .short('V')
+                .long("version")
+                .action(clap::ArgAction::Version)
+                .help(ZH_VERSION_FLAG),
+        )
         .mut_arg("json", |a| a.help("以 JSON 格式输出"))
         .mut_arg("no_color", |a| a.help("禁用 ANSI 彩色输出"))
         .mut_arg("data_dir", |a| {
